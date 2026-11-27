@@ -41,3 +41,17 @@ The ASVS orchestrator returns Touchstone's evaluation in its result, as `touchst
 The run record keeps the verdict, kinds and reasons beside the result, so run lists show them without reading results.
 
 Touchstone writes nothing to memory: entries there go to the review queue and into search. Its history stays in its own data-store namespaces.
+
+## Holding decisions out
+
+A scan is told earlier decisions: the "already decided" list of findings marked false positive, duplicate or by design, and the guidance digest. So a scan that repeats fewer dismissed findings may have learned, or may only have obeyed the list. To tell them apart, hold some decisions out.
+
+In Triage, **Hold out from scans (evaluation)** records the decision as usual, with `holdout: true` in it, and writes no guidance, since scans would read that. Triage shows it as held out, and the digest panel doesn't count it.
+
+What the pipeline does with it:
+
+- The "already decided" list, the digest and the digest's trigger skip a decision with `holdout`. Compare's matching and Triage treat it as any other decision.
+- Touchstone reports held-out and shown decisions apart (`held_out` in each metric).
+- A held-out decision counts as shown once its finding has been found again by three later scans (`seen_in_runs`), so a false positive isn't reported for ever.
+
+To lift a hold-out sooner, undo the decision in Triage and record it again without the box ticked.

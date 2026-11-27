@@ -134,13 +134,15 @@ function DispositionForm({ hits, suggestion, onDone, batch }) {
   const one = hits[0];
   const [kind, setKind] = useState(suggestion?.kind || '');
   const [why, setWhy] = useState(suggestion?.why || '');
+  // Kept from scans so Touchstone can tell learning from obeying the list.
+  const [holdout, setHoldout] = useState(false);
   const [dup, setDup] = useState(suggestion?.duplicate_of || '');
   const [filed, setFiled] = useState('');
   const [g, setG] = useState({ text: suggestion?.guidance || '', scope: suggestion?.scope || 'all', always: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   // The reason and the guidance are optional; a duplicate names what it duplicates.
-  const withGuidance = WRITES_GUIDANCE.includes(kind) && Boolean(g.text.trim());
+  const withGuidance = !holdout && WRITES_GUIDANCE.includes(kind) && Boolean(g.text.trim());
   const ready = kind && (kind !== 'duplicate' || dup.trim());
 
   const submit = async (e) => {
@@ -148,7 +150,7 @@ function DispositionForm({ hits, suggestion, onDone, batch }) {
     setBusy(true);
     setError(null);
     const d = { kind, why, duplicateOf: kind === 'duplicate' ? dup : undefined, filedAs: kind === 'valid' ? filed : undefined,
-      guidance: withGuidance ? { text: g.text, scope: g.scope, always: g.always } : undefined };
+      guidance: withGuidance ? { text: g.text, scope: g.scope, always: g.always } : undefined, holdout };
     try {
       const out = batch ? await memoryService.disposeBatch(hits.map((h) => h.id), d) : await memoryService.dispose(one.id, d);
       onDone(out);
@@ -178,13 +180,21 @@ function DispositionForm({ hits, suggestion, onDone, batch }) {
               <TextField size="small" label="Filed as (optional): private issue or advisory" value={filed}
                 onChange={(e) => setFiled(e.target.value)} sx={{ ml: 4, maxWidth: 420 }} />
             )}
-            {kind === k.kind && WRITES_GUIDANCE.includes(k.kind) && (
+            {kind === k.kind && WRITES_GUIDANCE.includes(k.kind) && !holdout && (
               <GuidanceFields g={g} setG={setG} count={hits.length} />
             )}
           </Box>
         ))}
       </RadioGroup>
       <TextField size="small" label="Why (optional, recorded with the decision)" value={why} onChange={(e) => setWhy(e.target.value)} />
+      <FormControlLabel
+        control={<Checkbox size="small" checked={holdout} onChange={(e) => setHoldout(e.target.checked)} />}
+        label={(
+          <Typography variant="body2">
+            Hold out from scans (evaluation): recorded here as usual, but later scans aren't told, and it writes no guidance
+          </Typography>
+        )}
+      />
       {suggestion?.kind && (
         <Typography variant="caption" color="text.secondary">
           A suggestion is only a starting point: nothing is decided until you record it.
@@ -283,6 +293,7 @@ function FindingDetail({ hit, canReview, onDone }) {
           {d.duplicate_of && <> · duplicate of {d.duplicate_of}</>}
           {d.filed_as && <> · filed as {d.filed_as}</>}
           {d.guidance_id && <> · guidance <RouterLink to={`/memories/entries/${encodeURIComponent(d.guidance_id)}`}>{d.guidance_id}</RouterLink></>}
+          {d.holdout && <> · <b>held out from scans</b></>}
         </Alert>
       ) : canReview && !hit.status ? (
         <DispositionForm key={hit.id} hits={[hit]} suggestion={ev.suggested} onDone={onDone} />

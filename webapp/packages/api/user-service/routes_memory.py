@@ -109,6 +109,8 @@ class DispositionBody(BaseModel):
     duplicate_of: Optional[str] = Field(None, max_length=500)
     filed_as: Optional[str] = Field(None, max_length=500)
     guidance: Optional[GuidanceBody] = None
+    # Kept from scans for evaluation (see Triage.dispose).
+    holdout: bool = False
 
 
 class BatchDispositionBody(DispositionBody):
@@ -495,7 +497,7 @@ async def _dispose(db, user, ids, body: DispositionBody) -> Dict[str, Any]:
             ids, body.kind, human_author(user["uid"]), body.why,
             duplicate_of=body.duplicate_of, filed_as=body.filed_as,
             guidance=body.guidance.model_dump() if body.guidance else None,
-            may_read=may_read, may_review=may_review)
+            may_read=may_read, may_review=may_review, holdout=body.holdout)
     except Refused as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

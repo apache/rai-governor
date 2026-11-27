@@ -191,6 +191,7 @@ class Triage:
         guidance: Optional[Dict[str, Any]] = None,
         may_read=None,
         may_review=None,
+        holdout: bool = False,
     ) -> Dict[str, Any]:
         """One disposition over one finding or many, under one batch id.
 
@@ -198,12 +199,20 @@ class Triage:
         by-design guidance, when given, becomes one entry per repo, citing
         every finding it covers. The reason and the guidance are optional:
         the disposition itself is what a later scan is told.
+
+        holdout keeps the decision from scans for evaluation: it is recorded
+        and shown in triage as usual, and scans don't load it (the "already
+        decided" list and the guidance digest skip it), so Touchstone can
+        tell a scanner that learned from one that merely obeyed the list.
+        A held-out decision writes no guidance: scans would read that.
         """
         why = (why or "").strip()
         if kind is Kind.DUPLICATE and not (duplicate_of or "").strip():
             raise Refused("a duplicate says what it duplicates")
         g = None
         text = ((guidance or {}).get("text") or "").strip()
+        if holdout and text:
+            raise Refused("a held-out decision can't write guidance: scans would read it")
         if kind in WRITES_GUIDANCE and text:
             g = dict(guidance or {})
             g["text"] = text
@@ -252,6 +261,8 @@ class Triage:
                 decision["duplicate_of"] = duplicate_of.strip()
             if filed_as:
                 decision["filed_as"] = filed_as.strip()
+            if holdout:
+                decision["holdout"] = True
             if gid:
                 decision["guidance_id"] = gid
             action = ACTION[kind]
@@ -480,6 +491,7 @@ class Triage:
         n += sum(1 for r in found
                  if repo_of(r.get("origin")) == repo
                  and r.get("disposition") and r.get("disposition") != Kind.VALID.value
+                 and not (r.get("decision") or {}).get("holdout")
                  and ((r.get("decision") or {}).get("at") or "") > since)
         return n
 

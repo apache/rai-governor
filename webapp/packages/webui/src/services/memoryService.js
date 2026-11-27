@@ -29,11 +29,12 @@ async function request(path, options = {}) {
 
 const enc = encodeURIComponent;
 
-function dispositionBody({ kind, why, duplicateOf, filedAs, guidance }) {
+function dispositionBody({ kind, why, duplicateOf, filedAs, guidance, holdout }) {
   const body = { kind, why: why || '' };
   if (duplicateOf) body.duplicate_of = duplicateOf;
   if (filedAs) body.filed_as = filedAs;
   if (guidance) body.guidance = guidance;
+  if (holdout) body.holdout = true;
   return body;
 }
 

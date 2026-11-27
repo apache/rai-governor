@@ -328,3 +328,32 @@ async def test_the_digest_counts_only_decisions_a_draft_would_use(c):
     c.post(f"/memory/entries/{d}/disposition", json={"kind": "by_design", "guidance": {"text": "Declined."}})
     # The by-design disposition and the guidance it wrote.
     assert c.get("/memory/tooling/digest", params={"repo": REPO}).json()["pending"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_held_out_decision_is_recorded_but_not_counted_for_scans(c):
+    # Held out for evaluation: triage shows the decision, and the decision
+    # says so, so the pipeline's "already decided" list and the digest can
+    # skip it; the panel's count skips it too.
+    a, b = await _finding(c, "a", repo=REPO), await _finding(c, "b", repo=REPO)
+    _as(PMC)
+    r = c.post(f"/memory/entries/{a}/disposition", json={"kind": "fp_wrong", "holdout": True})
+    assert r.status_code == 200 and r.json()["applied"] == [a]
+    assert _row(c, a)["disposition"] == "fp_wrong" and _row(c, a)["decision"]["holdout"] is True
+    hit = [h for h in c.get("/memory/tooling/search", params={"disposition": "any", "include_inactive": True})
+           .json()["hits"] if h["id"] == a][0]
+    assert hit["decision"]["holdout"] is True
+    assert c.get("/memory/tooling/digest", params={"repo": REPO}).json()["pending"] == 0
+    c.post(f"/memory/entries/{b}/disposition", json={"kind": "fp_wrong"})
+    assert "holdout" not in _row(c, b)["decision"]
+    assert c.get("/memory/tooling/digest", params={"repo": REPO}).json()["pending"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_held_out_decision_writes_no_guidance(c):
+    a = await _finding(c, "a", repo=REPO)
+    _as(PMC)
+    r = c.post(f"/memory/entries/{a}/disposition",
+               json={"kind": "by_design", "holdout": True, "guidance": {"text": "Declined."}})
+    assert r.status_code == 400 and "held-out" in r.json()["detail"]
+    assert not _row(c, a).get("disposition")
