@@ -24,6 +24,7 @@ import { listRuns } from '../services/runService';
 import { parseServerDate, formatTimeAgo } from '../utils/serverTime';
 import { queuedText } from '../components/workloads/runFormat';
 import usePollRuns from '../hooks/usePollRuns';
+import { TouchstoneChip } from '../components/Touchstone';
 
 
 const STATUS_CHIP = {
@@ -189,6 +190,7 @@ const RunsPage = () => {
                         <Typography variant="body2" sx={{ fontWeight: 500 }}>
                           {run.agentName}
                         </Typography>
+                        <TouchstoneChip touchstone={run.touchstone} />
                       </TableCell>
                       <TableCell>
                         <Tooltip title={run.startedAt || ''} arrow>

@@ -17,6 +17,7 @@ import {
 import useRun from '../hooks/useRun';
 import workloadService from '../services/workloadService';
 import memoryService from '../services/memoryService';
+import TouchstoneCard from '../components/Touchstone';
 import { RunStatus } from '../components/workloads/runBits';
 import { LIVE_STATUSES, duration, memoriesPath, runTarget, when } from '../components/workloads/runFormat';
 
@@ -265,6 +266,7 @@ export default function RunPage() {
         </Box>
 
         <Box component="aside" sx={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <TouchstoneCard touchstone={run.result?.touchstone || final?.result?.touchstone} />
           <MemoriesPanel runId={runId} finished={run.status} />
         </Box>
       </Box>

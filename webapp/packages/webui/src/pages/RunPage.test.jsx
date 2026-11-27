@@ -55,6 +55,15 @@ describe('RunPage', () => {
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 
+  it('shows Touchstone\'s evaluation when the run returned one', async () => {
+    workloadService.getRun.mockResolvedValue({ ...RUN, result: { touchstone: { verdict: 'out_of_bounds', reasons: ['3 sections skipped'] } } });
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>,
+      { route: `/run/${RUN.runId}` });
+    const card = await screen.findByRole('region', { name: 'Touchstone' });
+    expect(card).toHaveTextContent('Out of bounds');
+    expect(card).toHaveTextContent('3 sections skipped');
+  });
+
   it('shows a queued run\'s place, lets it be stopped, and notices when it starts', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     fakeStream.ends = false;

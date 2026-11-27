@@ -124,7 +124,8 @@ describe('MemoryPage', () => {
     const t = (domain, o) => ({ domain, entries: 0, seen: 0, findings: 0, decided: 0, needs: 0, proposals: 0, repos: [], ...o });
     memoryService.allRuns.mockResolvedValue({ runs: [
       { run: 'run-new-0001', last: '2026-11-17T10:00:00Z',
-        info: { visible: true, agentName: 'asvs_orchestrate', project: 'tooling', status: 'success', userId: 'asf:akm', startedAt: '2026-11-17T09:00:00Z' },
+        info: { visible: true, agentName: 'asvs_orchestrate', project: 'tooling', status: 'success', userId: 'asf:akm', startedAt: '2026-11-17T09:00:00Z',
+          touchstone: { verdict: 'out_of_bounds', kinds: ['broken'], reasons: ['3 sections skipped'] } },
         domains: [t('tooling', { entries: 40, findings: 30, needs: 12, decided: 18, seen: 5, proposals: 2, repos: ['apache/rai-governor'] })] },
       { run: 'run-old-0002', last: '2026-11-01T10:00:00Z', info: { runId: 'run-old-0002', visible: false },
         domains: [t('dom-scan', { entries: 3 })] },
@@ -134,6 +135,7 @@ describe('MemoryPage', () => {
     expect(run).toHaveTextContent('asvs_orchestrate');
     expect(run).toHaveTextContent('tooling · finished · asf:akm');
     expect(run).toHaveTextContent('apache/rai-governor');
+    expect(run).toHaveTextContent('Touchstone: out of bounds');
     expect(screen.getByText('12 need a decision')).toBeInTheDocument();
     expect(screen.getByText('found 5 again')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Triage' })[0]).toHaveAttribute('href', '/memories/tooling?run=run-new-0001&tab=triage');

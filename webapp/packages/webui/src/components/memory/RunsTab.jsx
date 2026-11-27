@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Chip, CircularProgress, Link, Paper, Stack, ToggleButton, Typography } from '@mui/material';
 import memoryService from '../../services/memoryService';
+import { TouchstoneChip } from '../Touchstone';
 import { shortDate } from './memoryFormat';
 
 const STATUS = { running: 'running', success: 'finished', error: 'failed', stopped: 'stopped' };
@@ -86,6 +87,7 @@ export default function RunsTab() {
                   {[i.project, i.visible && (STATUS[i.status] || i.status), i.userId, shortDate(i.startedAt || r.last)]
                     .filter(Boolean).join(' · ')}
                 </Typography>
+                <TouchstoneChip touchstone={i.touchstone} />
                 {i.visible && (
                   <Link component={RouterLink} to={`/run/${encodeURIComponent(r.run)}`} variant="caption" sx={{ ml: 'auto', color: '#52525b' }}>
                     Open run

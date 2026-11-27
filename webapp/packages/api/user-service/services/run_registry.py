@@ -124,7 +124,22 @@ LIST_SCAN_CAP = 10000
 # What a run list reads of each document: the summary, not the trace or result.
 LIST_FIELDS = ["run_id", "user_id", "agent_name", "agent_id", "project", "workload_id",
                "input_dict", "started_at", "completed_at", "status", "worker_id",
-               "stop_requested", "error", "queued_at"]
+               "stop_requested", "error", "queued_at", "touchstone"]
+
+# A Touchstone evaluation the run returned (result["touchstone"]), cut to
+# what run lists show: the verdict, the kinds of trouble and the reasons.
+# The whole object stays in the result, for the run page.
+TOUCHSTONE_VERDICTS = ("ok", "out_of_bounds", "not_comparable")
+TOUCHSTONE_KINDS = ("broken", "drift", "range", "canary")
+
+
+def touchstone_summary(result: Any) -> Optional[Dict[str, Any]]:
+    t = result.get("touchstone") if isinstance(result, dict) else None
+    if not isinstance(t, dict) or t.get("verdict") not in TOUCHSTONE_VERDICTS:
+        return None
+    kinds = [k for k in (t.get("kinds") or []) if k in TOUCHSTONE_KINDS]
+    reasons = [str(x)[:200] for x in (t.get("reasons") or []) if isinstance(x, (str, int, float))][:8]
+    return {"verdict": t["verdict"], "kinds": kinds, "reasons": reasons}
 
 
 def _ensure_indexes(db) -> None:
@@ -281,6 +296,11 @@ class RunRecord:
     queued_at: Optional[datetime] = None
     # Queued runs ahead of this one; filled in by the routes, not stored.
     queue_ahead: Optional[int] = None
+    # touchstone_summary of the result, as stored (lists don't read results).
+    stored_touchstone: Optional[Dict[str, Any]] = None
+
+    def touchstone(self) -> Optional[Dict[str, Any]]:
+        return touchstone_summary(self.result) if self.result is not None else self.stored_touchstone
 
     def to_summary(self) -> Dict[str, Any]:
         """Subset suitable for list endpoints — no events, no result body.
@@ -305,6 +325,9 @@ class RunRecord:
         if self.status == "queued":
             out["queuedAt"] = self.queued_at.isoformat() if self.queued_at else None
             out["queueAhead"] = self.queue_ahead
+        t = self.touchstone()
+        if t:
+            out["touchstone"] = t
         return out
 
     def to_full(self) -> Dict[str, Any]:
@@ -355,6 +378,9 @@ class RunRecord:
         }
         if self.queued_at is not None:
             doc["queued_at"] = self.queued_at.isoformat()
+        t = self.touchstone()
+        if t:
+            doc["touchstone"] = t
         if include_events:
             doc["events"] = list(self.trace.events)
         return doc
@@ -390,6 +416,7 @@ class RunRecord:
         rec.worker_id = doc.get("worker_id", "")
         rec.stop_requested = bool(doc.get("stop_requested", False))
         rec.result = doc.get("result")
+        rec.stored_touchstone = doc.get("touchstone")
         rec.error = doc.get("error")
         rec.schema_warnings = doc.get("schema_warnings")
         rec.ops_log = doc.get("ops_log")

@@ -12,6 +12,7 @@ import AskTab from '../components/memory/AskTab';
 import ReviewTab from '../components/memory/ReviewTab';
 import TriageTab from '../components/memory/TriageTab';
 import RunsTab from '../components/memory/RunsTab';
+import { TouchstoneChip } from '../components/Touchstone';
 
 const TABS = ['browse', 'ask', 'review', 'triage', 'runs'];
 // Browse across every domain the caller can read. Read only: ask, review
@@ -40,6 +41,12 @@ function RunBand({ runId, domain, onClear }) {
         {here && ` · wrote ${here.entries} ${here.entries === 1 ? 'entry' : 'entries'} here`}
         {here?.seen > 0 && ` · found ${here.seen} earlier ${here.seen === 1 ? 'one' : 'ones'} again`}
       </Typography>
+      <TouchstoneChip touchstone={run?.touchstone} />
+      {run?.touchstone && run.touchstone.verdict !== 'ok' && run.touchstone.reasons?.length > 0 && (
+        <Typography variant="caption" sx={{ flexBasis: '100%', color: '#92400e' }}>
+          Touchstone flagged this run: {run.touchstone.reasons.join('; ')}
+        </Typography>
+      )}
       {run?.visible && (
         <Link component={RouterLink} to={`/run/${encodeURIComponent(runId)}`} variant="body2" sx={{ color: '#18181b', fontWeight: 500 }}>
           Open run on Workloads
