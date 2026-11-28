@@ -86,3 +86,29 @@ def test_the_review_queue_is_chosen_before_the_limit(client):
     assert {h["id"] for h in old_way}.isdisjoint({"overdue", "new-raw"})
     queue = client.get("/memory/dom-scan/search", params={"order": "oldest", "queue": "true", "limit": 1000}).json()["hits"]
     assert [h["id"] for h in queue] == ["overdue", "new-raw"]
+
+
+def test_touchstone_verdicts_stay_out_of_review_and_ask(client, monkeypatch):
+    """Verdict entries are raw, but they aren't for review: not in the queue
+    or its count, not in Ask, and in Browse only when asked for."""
+    client.user["uid"] = "writer"
+    for summary, origin in (("Touchstone verdict: out of bounds", "touchstone:verdict:apache/example"),
+                            ("Touchstone finding in a.py", "asvs:apache/example")):
+        assert client.post("/memory/dom-scan/entries",
+                           json={**BODY, "summary": summary, "origin": origin}).status_code == 201
+
+    def origins(params):
+        return [h["origin"] for h in client.get("/memory/dom-scan/search", params=params).json()["hits"]]
+
+    assert origins({"queue": True}) == ["asvs:apache/example"]
+    assert origins({"q": "touchstone"}) == ["asvs:apache/example"]
+    assert origins({"origin": "touchstone:*"}) == ["touchstone:verdict:apache/example"]
+    assert origins({"origin": "touchstone:*", "queue": True}) == []
+    counts = {d["domain"]: d for d in client.get("/memory/domains").json()["domains"]}["dom-scan"]
+    assert counts["review"] == 1
+
+    async def no_model(**kw):
+        return "brief", None
+    monkeypatch.setattr("services.llm_service.call_llm", no_model)
+    asked = client.post("/memory/dom-scan/recall", json={"question": "touchstone"}).json()
+    assert [e["origin"] for e in asked["entries"]] == ["asvs:apache/example"]

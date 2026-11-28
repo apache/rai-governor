@@ -83,3 +83,28 @@ async def run(input_dict, tools):
 '''
     out = await _run(env, code=code)
     assert "no memory domain 'dom-secret'" in out["outputText"]
+
+
+EVAL_AGENT = '''
+async def run(input_dict, tools):
+    v = await memory.write(summary="Touchstone: out of bounds", body="recall 0.41",
+                           origin="touchstone:verdict:apache/example")
+    f = await memory.write(summary="Touchstone missed nothing", body="a finding",
+                           origin="asvs:apache/example")
+    plain = await memory.search("touchstone")
+    asked = await memory.search("touchstone", origins=["touchstone:*"])
+    exact = await memory.search(None, origin="touchstone:verdict:apache/example")
+    return {"outputText": "", "v": v, "f": f, "plain": [h["id"] for h in plain],
+            "asked": [h["id"] for h in asked], "exact": [h["id"] for h in exact]}
+'''
+
+
+@pytest.mark.asyncio
+async def test_touchstone_verdicts_reach_only_a_search_that_names_them(env, monkeypatch):
+    """A verdict is a score, not a finding: a search that doesn't ask for
+    touchstone:* never returns it, so it can't end up in a prompt."""
+    monkeypatch.setattr(dependencies, "get_user_service", lambda db: None)
+    out = await _run(env, code=EVAL_AGENT)
+    assert out["plain"] == [out["f"]]
+    assert out["asked"] == [out["v"]]
+    assert out["exact"] == [out["v"]]

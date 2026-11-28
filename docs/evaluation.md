@@ -40,7 +40,15 @@ The ASVS orchestrator returns Touchstone's evaluation in its result, as `touchst
 
 The run record keeps the verdict, kinds and reasons beside the result, so run lists show them without reading results.
 
-Touchstone writes nothing to memory: entries there go to the review queue and into search. Its history stays in its own data-store namespaces.
+## Verdicts in memory
+
+Touchstone also writes each verdict to memory, one entry per run, with origin `touchstone:verdict:<owner/repo>`. Its body is numbers only: the verdict, reasons, metrics, configuration and run id. Known-valid findings it missed stay in Touchstone's data store, since they name findings.
+
+An entry whose origin starts `touchstone:` is kept apart:
+
+- Not in Review or its count: it's a score, so there's nothing to curate.
+- Not in Ask, and not in any search, a person's or an agent's, unless an origin in it names `touchstone:` (`origins=["touchstone:*"]`). So no prompt picks one up by accident.
+- In Browse under **Touchstone verdicts**.
 
 ## Holding decisions out
 

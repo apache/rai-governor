@@ -28,6 +28,21 @@ MAX_HITS = 1000
 # Fields a caller may filter on with equality.
 FILTER_FIELDS = ("type", "trust_tier", "author", "status", "classification", "origin", "run")
 
+# Evaluations (Touchstone's verdict on a run): scores of a run, not claims
+# about the code. Out of the review queue, and out of any search that doesn't
+# name their origin, so Ask and agents' searches never put them in a prompt.
+EVAL_PREFIX = "touchstone:"
+
+
+def is_eval(row: Dict[str, Any]) -> bool:
+    return (row.get("origin") or "").startswith(EVAL_PREFIX)
+
+
+def _origin_in(origin: str, wants) -> bool:
+    """An exact origin, or a prefix ending in ``*`` ("touchstone:*")."""
+    return any(origin.startswith(w[:-1]) if w.endswith("*") else origin == w for w in wants)
+
+
 # Row fields that are Governor's own, not derived from the entry: a person's
 # disposition of a finding, and what a scan found about it. The frontmatter
 # is shared with tooling-memory and stays as it is, so these live on the row
@@ -176,11 +191,15 @@ class MemoryIndex:
 
         terms = query_terms(query)
         want_origins = set(origins or ())
+        asks_eval = any(o.startswith(EVAL_PREFIX) for o in want_origins) or str(
+            selector.get("origin") or "").startswith(EVAL_PREFIX)
         hits = []
         for row in rows:
             if not include_inactive and row.get("status") in _INACTIVE:
                 continue
-            if want_origins and row.get("origin") not in want_origins:
+            if want_origins and not _origin_in(row.get("origin") or "", want_origins):
+                continue
+            if is_eval(row) and (review_queue or not asks_eval):
                 continue
             if disposition:
                 have = row.get("disposition")
@@ -306,7 +325,8 @@ class MemoryIndex:
         return out
 
     def counts(self, domain: str, today: date) -> Dict[str, int]:
-        """Live entries in a domain: how many, how many raw, due, and either (the review queue)."""
+        """Live entries in a domain, evaluations aside: how many, how many raw, due, and
+        either (the review queue)."""
         return self._count(self.db.find(INDEX_DB, {"domain": domain}, limit=None), today)
 
     def counts_by_domain(self, today: date) -> Dict[str, Dict[str, int]]:
@@ -321,7 +341,7 @@ class MemoryIndex:
     def _count(rows, today: date) -> Dict[str, int]:
         live = raw = due = queue = 0
         for row in rows:
-            if row.get("status") in _INACTIVE:
+            if row.get("status") in _INACTIVE or is_eval(row):
                 continue
             live += 1
             is_raw = row.get("trust_tier") == "raw"

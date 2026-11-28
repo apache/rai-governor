@@ -39,7 +39,7 @@ A domain you can't read answers 404, as one that doesn't exist does. A `dom-` na
 
 **Memory** in the top bar opens it at `/memories`. Pick a domain at the top right.
 
-- **Browse** searches titles and summaries. Filter by type or trust, show only entries due for review, or include demoted and superseded ones. Pick an entry to read it beside the list.
+- **Browse** searches titles and summaries. Filter by type or trust, show only entries due for review, or include demoted and superseded ones. **Touchstone verdicts** shows those alone (see below). Pick an entry to read it beside the list.
 - **Ask** answers a question from the domain's entries. A model writes a short brief that cites the entries it used; the entries are listed alongside. If any of them is unreviewed, it says so. If nothing matches, no model is called.
 - **Review** lists raw entries and entries past their review date, oldest first. The count on the tab is how many are waiting.
 
@@ -57,6 +57,8 @@ An entry starts **raw** (empty disc). A review moves it on:
 | Demote | any | **demoted**: wrong or no longer true; out of search and Ask, kept in history | yes |
 
 Every review is recorded with who made it, why, and which version of the entry it judged. Each review that changes the entry keeps the version it replaced.
+
+**Evaluations.** An entry whose origin starts `touchstone:` is a score of a run, not a claim about code. It stays raw and isn't reviewed: it's left out of Review and its count, out of Ask, and out of any search, a person's or an agent's, unless an origin in it names `touchstone:`. Keep finding text out of them, since anyone can read them by asking for that origin. See [evaluation](evaluation.md).
 
 ## In agent code
 
@@ -79,7 +81,7 @@ async def run(input_dict, tools):
 
 | Call | Returns |
 |---|---|
-| `search(query, domain, type, trust_tier, origin, limit)` | summaries of live entries |
+| `search(query, domain, type, trust_tier, origin, limit, origins)` | summaries of live entries. `origins`: any of these; one ending in `*` is a prefix (`"touchstone:*"`) |
 | `get(id)` | `{"frontmatter", "body"}`, or `None` |
 | `recall(question, domain)` | `{"brief", "cited", "entries", "matched"}`; billed to whoever runs the agent |
 | `write(summary, body, type, domain, title, source, confidence, review_by, supersedes, origin, model)` | the new entry's id |
@@ -93,7 +95,7 @@ All under `/memory`, with a session.
 | Method and path | |
 |---|---|
 | `GET /memory/domains` | domains with entry, raw, due and review-queue counts; what you may do |
-| `GET /memory/{domain}/search` | summaries. `q`, `type`, `trust_tier`, `due_by`, `include_inactive`, `order=newest\|oldest`, `limit` |
+| `GET /memory/{domain}/search` | summaries. `q`, `type`, `trust_tier`, `due_by`, `include_inactive`, `order=newest\|oldest`, `limit`, `origin` (repeatable; a trailing `*` is a prefix) |
 | `GET /memory/entries/{id}` | one entry: frontmatter and body |
 | `GET /memory/entries/{id}/history` | the versions it replaced and its reviews |
 | `GET /memory/entries/{id}/versions/{version}` | one earlier version |

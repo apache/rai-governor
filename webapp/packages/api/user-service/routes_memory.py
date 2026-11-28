@@ -238,7 +238,9 @@ async def search(
     """include_inactive adds demoted and superseded entries; order=oldest is the review queue's;
     run limits it to the entries one run wrote; queue keeps only what's waiting for review
     (raw, or past its review date). origin (repeatable) keeps entries from any of those
-    origins; disposition is a kind, any (decided) or none (not decided).
+    origins, or a prefix ending in * ("touchstone:*"); Touchstone's verdicts (touchstone:*)
+    come back only when an origin names them, and never in the queue. disposition is a
+    kind, any (decided) or none (not decided).
     domain "*" searches every domain the caller may read. total is how many
     match; offset and limit pick the page."""
     filters: Dict[str, Any] = {}

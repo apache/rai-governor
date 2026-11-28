@@ -42,6 +42,16 @@ describe('MemoryPage', () => {
     expect(memoryService.search).toHaveBeenCalledWith('dom-scan', expect.any(Object));
   });
 
+  it('shows Touchstone verdicts only when asked, by their origin', async () => {
+    memoryService.domains.mockResolvedValue(DOMAINS);
+    page('/memories');
+    await screen.findByText('Nothing recorded in this domain yet.');
+    expect(memoryService.search).toHaveBeenLastCalledWith('dom-scan', expect.not.objectContaining({ origins: expect.anything() }));
+    fireEvent.click(screen.getByRole('button', { name: 'Touchstone verdicts' }));
+    await vi.waitFor(() => expect(memoryService.search).toHaveBeenLastCalledWith(
+      'dom-scan', expect.objectContaining({ origins: ['touchstone:*'] })));
+  });
+
   it('says so when memory is off', async () => {
     memoryService.domains.mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
     page('/memories');

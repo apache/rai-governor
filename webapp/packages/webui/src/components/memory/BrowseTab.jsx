@@ -95,6 +95,9 @@ export default function BrowseTab({ domain, run, select, canReview, onReviewed }
   const [trustTier, setTrustTier] = useState('');
   const [due, setDue] = useState(false);
   const [inactive, setInactive] = useState(Boolean(run));
+  // Touchstone's verdicts are kept out of every other search (and out of
+  // Review and Ask); this shows them alone.
+  const [verdicts, setVerdicts] = useState(false);
   const [hits, setHits] = useState(null);
   const [total, setTotal] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -116,7 +119,8 @@ export default function BrowseTab({ domain, run, select, canReview, onReviewed }
 
   const opts = useCallback((limit, offset) => ({
     q: query, type, trustTier, dueBy: due ? today() : undefined, includeInactive: inactive, run, limit, offset,
-  }), [query, type, trustTier, due, inactive, run]);
+    ...(verdicts ? { origins: ['touchstone:*'] } : {}),
+  }), [query, type, trustTier, due, inactive, run, verdicts]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -263,6 +267,12 @@ export default function BrowseTab({ domain, run, select, canReview, onReviewed }
           sx={{ whiteSpace: 'nowrap', textTransform: 'none', bgcolor: '#fff' }}
         >
           {run ? 'Show demoted' : 'Show superseded'}
+        </ToggleButton>
+        <ToggleButton
+          size="small" value="verdicts" selected={verdicts} onChange={() => setVerdicts(!verdicts)}
+          sx={{ whiteSpace: 'nowrap', textTransform: 'none', bgcolor: '#fff' }}
+        >
+          Touchstone verdicts
         </ToggleButton>
         {repos.length > 0 && !run && (
           <TextField
