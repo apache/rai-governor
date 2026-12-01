@@ -100,6 +100,28 @@ describe('Memory, one run', () => {
       'Trust unchanged; out of the review queue until the next review date.');
   });
 
+  it('sends scan findings to Triage: only Demote is offered for them here', async () => {
+    memoryService.search.mockResolvedValue({ hits: [
+      hit('profile', 'convention'),
+      hit('scan-1', 'fact', { origin: 'asvs:finding:apache/example' }),
+    ] });
+    page(`/memories/tooling?run=${RUN}`);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select: profile' }));
+    expect(screen.getByRole('radio', { name: 'Curate' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Curate' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select: scan-1' }));
+    expect(screen.getByRole('radio', { name: 'Curate' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Demote' })).toBeChecked();
+    expect(screen.getByRole('link', { name: 'Triage' })).toHaveAttribute('href', expect.stringContaining('tab=triage'));
+
+    // And by key: v on a finding is refused, with where to go.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    fireEvent.click(screen.getByText('scan-1', { selector: 'p, span, div' }));
+    fireEvent.keyDown(screen.getByRole('generic', { name: 'Entries' }), { key: 'v' });
+    expect(await screen.findByText(/decided in Triage/)).toBeInTheDocument();
+    expect(memoryService.review).not.toHaveBeenCalled();
+  });
+
   it('readers see no checkboxes or batch bar', async () => {
     memoryService.domains.mockResolvedValue({
       domains: [{ domain: 'tooling', kind: 'project', canWrite: false, canReview: false, entries: 4, raw: 4, due: 0, review: 4 }],

@@ -39,7 +39,7 @@ A domain you can't read answers 404, as one that doesn't exist does. A `dom-` na
 
 **Memory** in the top bar opens it at `/memories`. Pick a domain at the top right.
 
-- **Browse** searches titles and summaries. Filter by type or trust, show only entries due for review, or include demoted and superseded ones. **Touchstone verdicts** shows those alone (see below). Pick an entry to read it beside the list.
+- **Browse** searches titles and summaries. Filter by type or trust, show only entries due for review, or include demoted and superseded ones. **Touchstone verdicts** shows those alone (see below). Pick an entry to read it beside the list. Scan findings and proposals can only be demoted here (to discard a bad run); they're decided in Triage.
 - **Ask** answers a question from the domain's entries. A model writes a short brief that cites the entries it used; the entries are listed alongside. If any of them is unreviewed, it says so. If nothing matches, no model is called.
 - **Review** lists raw entries and entries past their review date, oldest first. The count on the tab is how many are waiting. Scan findings and guidance proposals aren't here: they're decided in Triage, and the decision sets their trust.
 - **Triage** is where scan findings and guidance proposals get a decision: a run's, when Memory is filtered to one, else the whole domain's, with a repo to pick. Each list is paged; the count on the tab is how many findings need a decision. **Reopen** on a decided finding takes its decision back, however old, and the finding goes back to be decided again. What later scans added to it stays. Guidance written with the decision stays too, since other findings may share it: demote it from its own page if it was only about this one.

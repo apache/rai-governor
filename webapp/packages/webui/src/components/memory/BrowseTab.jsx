@@ -29,6 +29,7 @@ import EntryPanel from './EntryPanel';
 import { today } from './memoryFormat';
 import BatchBar, { BatchResult } from './BatchBar';
 import GuidanceView from './GuidanceView';
+import { isFinding, isProposal } from './triageFormat';
 
 const TYPES = ['decision', 'fact', 'convention', 'method', 'handoff', 'policy'];
 const TIERS = ['raw', 'curated', 'verified'];
@@ -206,6 +207,12 @@ export default function BrowseTab({ domain, run, select, canReview, onReviewed }
     const action = KEY_ACTIONS[e.key];
     if (action && canReview) {
       e.preventDefault();
+      // A finding or proposal is decided in Triage, which sets its trust;
+      // here it can only be demoted (discarding a bad run).
+      if (action !== 'demote' && (isFinding(hit) || isProposal(hit))) {
+        setKeyMsg('Scan findings and proposals are decided in Triage. Here they can only be demoted.');
+        return;
+      }
       if (action !== 'keep' && !why.trim()) {
         setKeyMsg('Write the reason in the bar below first: it is recorded with the decision.');
         return;
@@ -366,7 +373,9 @@ export default function BrowseTab({ domain, run, select, canReview, onReviewed }
       )}
 
       {canReview && checked.size > 0 && (
-        <BatchBar ids={[...checked]} why={why} setWhy={setWhy} onDone={batchDone} onClear={() => setChecked(new Set())} />
+        <BatchBar ids={[...checked]} why={why} setWhy={setWhy} onDone={batchDone} onClear={() => setChecked(new Set())}
+          triaged={(hits || []).filter((h) => checked.has(h.id) && (isFinding(h) || isProposal(h))).length}
+          triagePath={`?${new URLSearchParams({ ...(run ? { run } : {}), tab: 'triage' })}`} />
       )}
       {canReview && checked.size === 0 && hits?.length > 0 && (
         <TextField

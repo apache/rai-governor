@@ -14,6 +14,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 import memoryService from '../../services/memoryService';
 
 // The same meanings as the Review tab's choices (memoryFormat.choicesFor).
@@ -77,8 +78,13 @@ export function BatchResult({ result, onUndone }) {
   );
 }
 
-export default function BatchBar({ ids, why, setWhy, onDone, onClear }) {
-  const [action, setAction] = useState('demote');
+// triaged: how many of the selection are scan findings or proposals. Those
+// are decided in Triage (triagePath), which sets their trust, so with any
+// selected only Demote is offered: for discarding a bad run's output.
+export default function BatchBar({ ids, why, setWhy, onDone, onClear, triaged = 0, triagePath = '?tab=triage' }) {
+  const [picked, setAction] = useState('demote');
+  // Ticking a finding after picking another decision falls back to Demote.
+  const action = triaged > 0 ? 'demote' : picked;
   const [restore, setRestore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -109,6 +115,7 @@ export default function BatchBar({ ids, why, setWhy, onDone, onClear }) {
         {ACTIONS.map((a) => (
           <Tooltip key={a.action} title={a.help} describeChild>
             <FormControlLabel value={a.action} control={<Radio size="small" />} label={a.label}
+              disabled={triaged > 0 && a.action !== 'demote'}
               sx={{ mr: 1, '& .MuiFormControlLabel-label': { fontSize: 14, fontWeight: action === a.action ? 600 : 400 } }} />
           </Tooltip>
         ))}
@@ -131,6 +138,12 @@ export default function BatchBar({ ids, why, setWhy, onDone, onClear }) {
         </Button>
         <Button onClick={onClear} sx={{ textTransform: 'none', color: '#52525b' }}>Clear</Button>
       </Box>
+      {triaged > 0 && (
+        <Typography variant="caption" color="text.secondary" sx={{ flexBasis: '100%' }}>
+          {triaged} of these {triaged === 1 ? 'is a scan finding or proposal' : 'are scan findings or proposals'}:
+          {' '}decide {triaged === 1 ? 'it' : 'them'} in <RouterLink to={triagePath}>Triage</RouterLink>. Here they can only be demoted, to discard a bad run.
+        </Typography>
+      )}
       {error && <Alert severity="error" sx={{ flexBasis: '100%' }}>{error}</Alert>}
     </Box>
   );
