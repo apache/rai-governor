@@ -14,7 +14,7 @@ Minimum contract:
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 
 # ---------------------------------------------------------------------------
@@ -35,6 +35,10 @@ class UserInfo:
     external_id: str
     display_name: str
     email: Optional[str] = None
+    # What the provider said about the user at sign-in beyond who they are
+    # (for ASF, the projects and PMCs oauth.apache.org reports). Only at
+    # sign-in; never stored.
+    claims: Optional[Dict[str, Any]] = None
 
     @property
     def uid(self) -> str:
@@ -135,6 +139,11 @@ class AuthProvider(ABC):
         """
 
     # --- Default implementations -----------------------------------------
+
+    # True when refresh_memberships's None means "can't tell now, keep what
+    # the session has", not "this provider can't refresh": then a manual
+    # refresh keeps the session's memberships rather than looking them up.
+    refreshes_without_user = False
 
     async def refresh_memberships(self, user_info: UserInfo) -> Optional[MembershipRefresh]:
         """Current memberships for a live session, or None when they can't

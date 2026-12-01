@@ -16,6 +16,8 @@ the outlier here — most providers put group info in the OAuth response
 itself — but the cost is one extra LDAP query per login (~50ms).
 """
 import asyncio
+import logging
+import re
 from typing import List, Optional
 from urllib.parse import urlencode
 
@@ -32,7 +34,7 @@ from ..base import (
     MembershipRefresh,
     UserInfo,
 )
-from ..ldap_client import LdapClient
+from ..ldap_client import AsfMembershipSnapshot, LdapClient
 
 # Shown to a committer none of whose projects is in ``allowed_projects``.
 # Names no project: neither theirs nor the pilot's.
@@ -59,8 +61,22 @@ DEFAULT_PROJECT_DISPLAY_NAMES = {
 }
 
 
+logger = logging.getLogger(__name__)
+
+# A project or PMC name as oauth.apache.org lists it (LDAP's cn).
+_SLUG = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z")
+
+
+def _names(value) -> List[str]:
+    return sorted({v for v in value if isinstance(v, str) and _SLUG.match(v)}) if isinstance(value, list) else []
+
+
 class AsfProvider(AuthProvider):
     type = "asf"
+    # LDAP is read without the user; None from a refresh means it couldn't
+    # tell, and the session keeps what it has.
+    refreshes_without_user = True
+    _logged_fields = False
 
     def __init__(self, config: dict):
         super().__init__(config)
@@ -134,13 +150,22 @@ class AsfProvider(AuthProvider):
 
         uid = data.get("uid")
         if not uid:
-            raise RuntimeError(f"ASF OAuth response missing 'uid': {data}")
+            raise RuntimeError("ASF OAuth response missing 'uid'")
+        if not AsfProvider._logged_fields:
+            # Which fields oauth.apache.org sends: names only, never values.
+            AsfProvider._logged_fields = True
+            logger.info("asf: oauth.apache.org reply has fields %s", sorted(data))
 
+        # oauth.apache.org reads LDAP with its own access and reports the
+        # user's committer projects ("projects") and PMCs ("pmcs"), as
+        # asfquart's session does. Governor's own LDAP query may not be
+        # allowed to see them (anonymous binds can't read project groups).
         return UserInfo(
             provider_type=self.type,
             external_id=uid,
             display_name=data.get("fullname") or uid,
             email=data.get("email"),
+            claims={"projects": _names(data.get("projects")), "pmcs": _names(data.get("pmcs"))},
         )
 
     async def get_workspace_memberships(self, user_info: UserInfo) -> List[Membership]:
@@ -162,6 +187,17 @@ class AsfProvider(AuthProvider):
         # handles the policy (deny-on-no-memberships unless site admin).
         # The on-refresh path in SessionService has its own fallback
         # that preserves existing memberships when query_succeeded=False.
+        claims = user_info.claims or {}
+        if claims.get("projects") or claims.get("pmcs"):
+            # At sign-in: what oauth.apache.org reported, with whatever
+            # Governor's own LDAP query could see.
+            pmcs = set(claims.get("pmcs") or ())
+            committer = set(claims.get("projects") or ()) | pmcs
+            if snapshot.query_succeeded:
+                committer |= snapshot.committer_groups
+                pmcs |= snapshot.pmc_groups
+            snapshot = AsfMembershipSnapshot(committer_groups=committer, pmc_groups=pmcs,
+                                             is_banned=snapshot.is_banned, query_succeeded=True)
         if not snapshot.query_succeeded:
             return []
         return self._memberships_from(snapshot, user_info.uid)
@@ -204,6 +240,10 @@ class AsfProvider(AuthProvider):
             return None
         if snapshot.is_banned:
             return MembershipRefresh(memberships=[], banned=True)
+        if not getattr(self._ldap, "bind_dn", None) and not (snapshot.committer_groups or snapshot.pmc_groups):
+            # Read anonymously, LDAP may hide a user's groups: nothing
+            # found doesn't mean none. Keep the sign-in's memberships.
+            return None
         memberships = self._memberships_from(snapshot, user_info.uid)
         # No longer in a pilot project (or the pilot changed): login would
         # be refused now, so the session ends.

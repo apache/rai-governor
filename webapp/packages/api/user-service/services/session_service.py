@@ -322,6 +322,9 @@ class SessionService:
             return None, RefreshDiff()
         if refreshed is not None:
             new_memberships = refreshed.memberships
+        elif getattr(provider, "refreshes_without_user", False):
+            # The provider couldn't tell just now: keep what the session has.
+            return session, RefreshDiff()
         else:
             new_memberships = await provider.get_workspace_memberships(user_info)
         was_site_admin = session.is_site_admin

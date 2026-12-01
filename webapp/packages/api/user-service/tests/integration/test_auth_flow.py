@@ -213,6 +213,23 @@ def test_refreshing_by_hand_does_not_put_off_a_ban(client, session, monkeypatch,
     assert _me(client, session).status_code == 401
 
 
+def test_refreshing_by_hand_keeps_memberships_a_provider_cannot_tell(client, session, monkeypatch):
+    """An ASF refresh that LDAP can't answer (None) keeps the session's
+    memberships, rather than looking them up again and losing them."""
+    from auth import get_registry
+    provider = get_registry().get("dev_stub")
+    _provider_returns(monkeypatch, None)
+    monkeypatch.setattr(provider, "refreshes_without_user", True, raising=False)
+
+    async def wiped(user_info):
+        return []
+    monkeypatch.setattr(provider, "get_workspace_memberships", wiped)
+    before = _me(client, session).json()["workspaces"]
+    r = _refresh_by_hand(client, session)
+    assert r.status_code == 200 and r.json()["removed"] == []
+    assert _me(client, session).json()["workspaces"] == before
+
+
 def test_a_provider_that_cannot_refresh_leaves_the_session_alone(client, session):
     from auth.base import AuthProvider
     from auth import get_registry
