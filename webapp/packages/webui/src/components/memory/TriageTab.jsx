@@ -92,7 +92,8 @@ function ImportDecisions({ domain, run, onDone }) {
       <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
         A JSON file with <code>report</code>, <code>decided_by</code> and <code>dispositions</code>, each naming a finding by its
         report id (<code>FINDING-003</code>) with a <code>kind</code> and optional <code>why</code>, <code>duplicate_of</code>,
-        {' '}<code>filed_as</code> and <code>guidance</code>. Preview first; recording makes them your decisions, noting who triaged.
+        {' '}<code>filed_as</code> and <code>guidance</code>. Give each a <code>title</code> too if the run recorded no report ids.
+        Preview first; recording makes them your decisions, noting who triaged.
       </Typography>
       <Button size="small" component="label" sx={{ textTransform: 'none' }}>
         Choose file
@@ -122,7 +123,8 @@ function ImportDecisions({ domain, run, onDone }) {
           <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5, fontSize: 13, maxHeight: 320, overflow: 'auto' }}>
             {out.lines.map((l) => (
               <li key={l.line}>
-                <code>{l.finding}</code>{l.title && <> · {l.title}</>} · {l.kind ? kindLabel(l.kind) : ''}
+                <code>{l.finding}</code>{l.title && <> · {l.title}</>}{l.matched_by === 'title' && ' (matched by title)'}
+                {' · '}{l.kind ? kindLabel(l.kind) : ''}
                 {' · '}<b>{IMPORT_STATUS[l.status] || l.status}</b>{l.detail && <>: {l.detail}</>}
               </li>
             ))}

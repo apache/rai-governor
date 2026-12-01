@@ -574,3 +574,42 @@ async def test_an_import_writes_the_same_guidance_once(c):
     assert len(gids - {None}) == 1
     listed = c.get("/memory/tooling/guidance", params={"repo": REPO}).json()
     assert len(listed["entries"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_import_matches_by_title_when_the_run_recorded_no_ids(c):
+    """A run whose entries carry no report ids (a pipeline bug) can still be
+    imported: each line's title picks the finding, exactly, within the run."""
+    from services.memory.service import bind_run
+    bind_run("run-t")
+    a = await _finding(c, "Logout Does Not Invalidate Previously Issued Session Cookies")
+    await _finding(c, "Twice")
+    await _finding(c, "Twice")
+    bind_run("run-other")
+    await _finding(c, "Missing Referrer-Policy header")
+    bind_run(None)
+    _as(PMC)
+    lines = [
+        {"finding": "FINDING-003", "title": "logout does not invalidate  previously issued session cookies",
+         "kind": "valid"},
+        {"finding": "FINDING-004", "title": "Twice", "kind": "valid"},
+        {"finding": "FINDING-018", "title": "Missing Referrer-Policy header", "kind": "valid"},
+        {"finding": "FINDING-019", "kind": "valid"},
+    ]
+    out = c.post("/memory/tooling/dispositions/import",
+                 json={"run": "run-t", "file": {"dispositions": lines}}).json()
+    got = [(l["finding"], l["status"], l.get("matched_by")) for l in out["lines"]]
+    assert got == [("FINDING-003", "ready", "title"), ("FINDING-004", "ambiguous", None),
+                   ("FINDING-018", "not found", None), ("FINDING-019", "not found", None)]
+    assert out["lines"][0]["entry"] == a
+    assert "give each line its title" in out["lines"][3]["detail"]
+
+    # A run that does record ids matches by id only: a title doesn't override it.
+    bind_run("run-i")
+    f = await _finding(c, "Same title")
+    await c.mem.annotate(f, {"finding": {"global_id": "FINDING-001"}})
+    bind_run(None)
+    _as(PMC)
+    out = c.post("/memory/tooling/dispositions/import", json={"run": "run-i", "file": {"dispositions": [
+        {"finding": "FINDING-002", "title": "Same title", "kind": "valid"}]}}).json()
+    assert out["lines"][0]["status"] == "not found" and "detail" not in out["lines"][0]

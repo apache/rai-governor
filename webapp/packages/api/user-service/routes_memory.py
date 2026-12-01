@@ -117,6 +117,9 @@ class ImportLine(DispositionBody):
     # The report's id for the finding (FINDING-003), or its memory id.
     finding: Optional[str] = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
     entry: Optional[str] = Field(None, max_length=64, pattern=r"^mem-[A-Za-z0-9_-]+$")
+    # The finding's title in the report: matched, exactly, only when the
+    # run's entries record no report ids.
+    title: Optional[str] = Field(None, max_length=500)
 
 
 class ImportFile(BaseModel):

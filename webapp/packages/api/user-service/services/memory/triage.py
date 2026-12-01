@@ -220,7 +220,18 @@ class Triage:
                     out.append(r)
                 elif r.get("run") != run and any(s.get("finding_id") == fid for s in ev.get("seen_again") or []):
                     out.append(r)
+            # A run whose entries record no report id: the line's title,
+            # exactly, among what this run wrote.
+            if not out and line.get("title") and not with_ids:
+                want = _norm_title(line["title"])
+                out = [r for r in rows if r.get("run") == run and _norm_title(r.get("title")) == want]
+                if out:
+                    line["_by_title"] = True
             return out
+
+        # Whether this run's own entries record the report's ids at all.
+        with_ids = any(((r.get("evidence") or {}).get("finding") or {}).get("global_id")
+                       for r in rows if r.get("run") == run)
 
         report_ok = None
         if report:
@@ -241,13 +252,17 @@ class Triage:
             res: Dict[str, Any] = {"line": i + 1, "finding": ref, "kind": line.get("kind")}
             found = matches(line)
             if not found:
-                out.append({**res, "status": "not found"})
+                out.append({**res, "status": "not found",
+                            **({} if with_ids else {"detail": "this run recorded no report ids for its findings: "
+                                                             "give each line its title"})})
                 continue
             if len(found) > 1:
                 out.append({**res, "status": "ambiguous", "detail": ", ".join(r["id"] for r in found)})
                 continue
             row = found[0]
             res.update(entry=row["id"], title=row.get("title"))
+            if line.get("_by_title"):
+                res["matched_by"] = "title"
             if row["id"] in taken:
                 out.append({**res, "status": "refused", "detail": f"same finding as line {taken[row['id']]}"})
                 continue
@@ -746,6 +761,10 @@ class Triage:
                 if _REPO.match(tail):
                     repos.add(tail)
         return sorted(repos)
+
+
+def _norm_title(t: Optional[str]) -> str:
+    return " ".join(str(t or "").split()).casefold()
 
 
 def _rules(body: str) -> List[str]:

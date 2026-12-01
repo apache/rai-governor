@@ -197,7 +197,7 @@ describe('Triage', () => {
     const file = { decided_by: 'tn', dispositions: [{ finding: 'FINDING-035', kind: 'fp_wrong', why: 'not reachable' }] };
     memoryService.importDecisions
       .mockResolvedValueOnce({ applied: false, counts: { ready: 1 }, lines: [
-        { line: 1, finding: 'FINDING-035', entry: 'mem-t-035', title: 'PubSub URL not validated', kind: 'fp_wrong', status: 'ready' }] })
+        { line: 1, finding: 'FINDING-035', entry: 'mem-t-035', title: 'PubSub URL not validated', kind: 'fp_wrong', status: 'ready', matched_by: 'title' }] })
       .mockResolvedValueOnce({ applied: true, counts: { recorded: 1 }, lines: [
         { line: 1, finding: 'FINDING-035', entry: 'mem-t-035', title: 'PubSub URL not validated', kind: 'fp_wrong', status: 'recorded' }] });
     page(`/memories/tooling?run=${RUN}&tab=triage`);
@@ -207,6 +207,7 @@ describe('Triage', () => {
     fireEvent.change(within(panel).getByLabelText('Or paste the JSON'), { target: { value: JSON.stringify(file) } });
     fireEvent.click(within(panel).getByRole('button', { name: 'Preview' }));
     expect(await within(panel).findByText('will be recorded')).toBeInTheDocument();
+    expect(within(panel).getByText(/matched by title/)).toBeInTheDocument();
     expect(memoryService.importDecisions).toHaveBeenLastCalledWith('tooling', RUN, file, false);
     const loads = memoryService.triage.mock.calls.length;
     fireEvent.click(within(panel).getByRole('button', { name: 'Record 1 decision' }));
