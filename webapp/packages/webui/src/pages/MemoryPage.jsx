@@ -104,7 +104,8 @@ export default function MemoryPage() {
         </Box>
         {domains.length > 0 && (
           <TextField
-            select size="small" label="Domain" value={domain || ''}
+            // A domain the URL names but the list doesn't has no option: show none.
+            select size="small" label="Domain" value={current ? domain : ''}
             onChange={(e) => navigate(`/memories/${encodeURIComponent(e.target.value)}?tab=${e.target.value === ALL_DOMAINS ? 'browse' : tab}`)}
             sx={{ minWidth: 260, bgcolor: '#fff' }}
           >

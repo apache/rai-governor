@@ -80,8 +80,15 @@ describe('MemoryPage', () => {
 
   it('names the domains there are when the URL names another', async () => {
     memoryService.domains.mockResolvedValue(DOMAINS);
+    const warn = vi.spyOn(console, 'warn');
+    const err = vi.spyOn(console, 'error');
     page('/memories/dom-nope');
     expect(await screen.findByText(/No memory domain dom-nope/)).toBeInTheDocument();
+    // The picker has no option for it, so it shows none rather than an unknown value.
+    const said = [...warn.mock.calls, ...err.mock.calls].map((c) => String(c[0]));
+    expect(said.filter((m) => /out-of-range value/.test(m))).toEqual([]);
+    warn.mockRestore();
+    err.mockRestore();
   });
 
   it('browses every readable domain together, read only', async () => {
@@ -108,8 +115,14 @@ describe('MemoryPage', () => {
 
   it('offers all domains only when there is more than one', async () => {
     memoryService.domains.mockResolvedValue(DOMAINS);
+    const warn = vi.spyOn(console, 'warn');
+    const err = vi.spyOn(console, 'error');
     page('/memories/*');
     expect(await screen.findByText(/No memory domain \*/)).toBeInTheDocument();
+    const said = [...warn.mock.calls, ...err.mock.calls].map((c) => String(c[0]));
+    expect(said.filter((m) => /out-of-range value/.test(m))).toEqual([]);
+    warn.mockRestore();
+    err.mockRestore();
   });
 
   it('pages through more entries than one page holds, and selects every match', async () => {
