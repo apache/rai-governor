@@ -100,6 +100,24 @@ class WorkloadBody(BaseModel):
         return self
 
 
+class PublishBody(WorkloadBody):
+    """WorkloadBody, and the projects whose Workloads pages get it now, so a
+    site admin needn't wait for each PMC. Not stored on the workload."""
+
+    add_to: List[str] = Field(default_factory=list, alias="addTo", max_length=200)
+
+    @model_validator(mode="after")
+    def _add_to(self) -> "PublishBody":
+        bad = [p for p in self.add_to if not PROJECT_NAME_RE.match(p)]
+        if bad:
+            raise ValueError(f"not project names: {sorted(set(bad))}")
+        if "*" not in self.projects:
+            outside = sorted(set(self.add_to) - set(self.projects))
+            if outside:
+                raise ValueError(f"not offered to: {outside}")
+        return self
+
+
 class Workload(WorkloadBody):
     id: str
     published_by: Optional[str] = Field(None, alias="publishedBy")

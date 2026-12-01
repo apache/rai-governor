@@ -114,7 +114,7 @@ function InputRow({ row, onChange }) {
 
 const EMPTY = {
   deployment: '', name: '', description: '', produces: '', typicalDuration: '', memoryNote: '', enabled: true,
-  scope: 'some', projectsText: '', reposText: '', rows: [],
+  scope: 'some', projectsText: '', reposText: '', rows: [], addText: '',
 };
 
 export default function WorkloadEditorPage() {
@@ -151,6 +151,7 @@ export default function WorkloadEditorPage() {
             projectsText: (w.projects || []).filter((p) => p !== '*').join(', '),
             reposText: repositoriesText(w.repositories),
             rows: rowsFor(Object.keys(dep?.inputSchema || {}), w),
+            addText: '',
           });
         } else {
           const chosen = params.get('deployment') || '';
@@ -254,6 +255,16 @@ export default function WorkloadEditorPage() {
           <TextField size="small" label="Projects (LDAP names, comma-separated)" value={form.projectsText}
             onChange={(e) => set('projectsText')(e.target.value)} placeholder="tooling, whimsy" sx={FIELD} />
         )}
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <TextField size="small" label="Add to these projects' Workloads pages now (optional)" value={form.addText}
+            onChange={(e) => set('addText')(e.target.value)} placeholder="tooling" sx={{ flex: '1 1 360px', ...FIELD }}
+            helperText="Saves their PMC adding it: their members can run it straight away. Projects already showing it are left as they are." />
+          {form.scope === 'some' && form.projectsText.trim() && (
+            <Button size="small" sx={{ textTransform: 'none', mt: 0.5 }} onClick={() => set('addText')(form.projectsText)}>
+              All of the above
+            </Button>
+          )}
+        </Box>
         <TextField size="small" label="Repositories members may pick, per project (optional)" value={form.reposText}
           onChange={(e) => set('reposText')(e.target.value)} multiline minRows={3}
           placeholder={'tooling: apache/tooling-llmao, apache/tooling-agents\nwhimsy: apache/whimsy'}

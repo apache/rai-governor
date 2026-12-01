@@ -126,6 +126,21 @@ describe('WorkloadEditorPage', () => {
     expect(await screen.findByText('Publish a workload')).toBeInTheDocument();   // back on the catalog
   });
 
+  it('publishes and adds it to projects\' pages in one step', async () => {
+    workloadService.publish.mockResolvedValue({ id: 'asvs-orchestrate', added: ['tooling'] });
+    workloadService.catalog.mockResolvedValue({ workloads: [] });
+    pages('/workload-catalog/new?deployment=asvs_orchestrate');
+    await screen.findByDisplayValue('Asvs orchestrate');
+    fireEvent.change(screen.getByLabelText('Value (members never see it)'), { target: { value: 'github_pat_x' } });
+    fireEvent.change(screen.getByLabelText('Projects (LDAP names, comma-separated)'), { target: { value: 'tooling, whimsy' } });
+    fireEvent.click(screen.getByRole('button', { name: 'All of the above' }));
+    expect(screen.getByLabelText(/Add to these projects' Workloads pages now/)).toHaveValue('tooling, whimsy');
+    fireEvent.change(screen.getByLabelText(/Add to these projects' Workloads pages now/), { target: { value: 'Tooling' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to the catalog' }));
+    await waitFor(() => expect(workloadService.publish).toHaveBeenCalled());
+    expect(workloadService.publish.mock.calls[0][0]).toMatchObject({ projects: ['tooling', 'whimsy'], addTo: ['tooling'] });
+  });
+
   it('shows the API\'s refusal', async () => {
     workloadService.publish.mockRejectedValue(new Error('inputs › 0 › pattern: pattern does not compile'));
     pages('/workload-catalog/new?deployment=asvs_orchestrate');

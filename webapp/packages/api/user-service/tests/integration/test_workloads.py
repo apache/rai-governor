@@ -456,3 +456,33 @@ def test_the_catalog_says_which_pages_have_it(env):
     _as(ADMIN)
     out = c.get("/workloads/admin").json()["workloads"]
     assert [(w["id"], w["addedTo"]) for w in out] == [(wid, ["whimsy"])]
+
+
+def test_a_site_admin_publishes_and_adds_to_project_pages_in_one_step(env):
+    """addTo puts the workload on those projects' pages too, so their
+    members can run it without waiting for each PMC to add it."""
+    db, _, c = env
+    _as(ADMIN)
+    r = c.post("/workloads/admin", json={**ASVS, "projects": ["whimsy", "tomcat"], "addTo": ["whimsy"]})
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["added"] == ["whimsy"] and out["alreadyAdded"] == []
+    assert "addTo" not in db.get("workloads", out["id"])
+    _as(ALICE)
+    page = c.get("/workloads", params={"project": "whimsy"}).json()
+    assert [w["id"] for w in page["workloads"]] == [out["id"]]
+    assert page["workloads"][0]["addedBy"] == "asf:root"
+
+    # Adding later, on a change: one already there is left alone.
+    _as(ADMIN)
+    r = c.put(f"/workloads/admin/{out['id']}",
+              json={**ASVS, "projects": ["whimsy", "tomcat"], "addTo": ["whimsy", "tomcat"]})
+    assert r.json()["added"] == ["tomcat"] and r.json()["alreadyAdded"] == ["whimsy"]
+    _as(CAROL)
+    assert [w["id"] for w in c.get("/workloads", params={"project": "tomcat"}).json()["workloads"]] == [out["id"]]
+
+    # Only to projects it's offered to, and only by a site admin.
+    _as(ADMIN)
+    assert c.post("/workloads/admin", json={**ASVS, "addTo": ["tomcat"]}).status_code == 422
+    _as(PMC)
+    assert c.post("/workloads/admin", json={**ASVS, "addTo": ["whimsy"]}).status_code == 403

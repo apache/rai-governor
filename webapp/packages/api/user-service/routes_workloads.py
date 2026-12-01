@@ -3,7 +3,8 @@
 Two steps. A site admin publishes a deployed agent to the catalog, saying
 which projects may use it, which inputs committers set and which the admin
 fixes. A project's PMC then adds it to the project's Workloads page, with
-the project's own defaults if it likes. Members see and run what their
+the project's own defaults if it likes; or the site admin adds it to
+projects' pages when publishing or changing it (addTo). Members see and run what their
 project added; the run, its data-store records and its memory entries are
 the project's (ISSUE-002). Running needs no right to run agent code: the
 code is the admin's, the member sets only the listed inputs. Site admins
@@ -20,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from auth.project_access import check_project, is_admin, member_projects
 from dependencies import get_db, get_logger
-from models.workload import RunWorkloadBody, WorkloadBody
+from models.workload import PublishBody, RunWorkloadBody
 from routes import get_current_user, start_deployment_run
 from services import workload_service as ws
 from services.rate_limit import per_user
@@ -115,16 +116,32 @@ def list_all(user: dict = Depends(_site_admin), db=Depends(get_db)) -> Dict[str,
     return {"workloads": [{**ws.admin_view(w), "addedTo": on_pages.get(w.id, [])} for w in ws.list_workloads(db)]}
 
 
+def _add_now(db, w, projects, uid) -> Dict[str, Any]:
+    """Put it on these projects' pages, as a site admin may for any project.
+    One already there is left as it is."""
+    added, already = [], []
+    for p in dict.fromkeys(projects):
+        if ws.added_one(db, p, w.id) is not None:
+            already.append(p)
+        else:
+            ws.add_to_project(db, w, p, uid, {})
+            added.append(p)
+    return {"added": added, "alreadyAdded": already}
+
+
 @router.post("/admin", status_code=201)
-def publish(body: WorkloadBody, user: dict = Depends(_site_admin), db=Depends(get_db)):
+def publish(body: PublishBody, user: dict = Depends(_site_admin), db=Depends(get_db)):
+    """Publish to the catalog; addTo puts it on those projects' pages too."""
     _check_deployment(db, body.deployment)
-    return ws.admin_view(ws.create_workload(db, body, user["uid"]))
+    w = ws.create_workload(db, body, user["uid"])
+    return {**ws.admin_view(w), **_add_now(db, w, body.add_to, user["uid"])}
 
 
 @router.put("/admin/{workload_id}")
-def change(workload_id: str, body: WorkloadBody, user: dict = Depends(_site_admin), db=Depends(get_db)):
+def change(workload_id: str, body: PublishBody, user: dict = Depends(_site_admin), db=Depends(get_db)):
     _check_deployment(db, body.deployment)
-    return ws.admin_view(ws.update_workload(db, workload_id, body))
+    w = ws.update_workload(db, workload_id, body)
+    return {**ws.admin_view(w), **_add_now(db, w, body.add_to, user["uid"])}
 
 
 @router.delete("/admin/{workload_id}", status_code=204)

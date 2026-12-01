@@ -95,14 +95,16 @@ export function bodyFrom(form) {
   }));
   const bad = badRepositoryLines(form.reposText);
   if (bad.length) throw new Error(`Repositories: can't read ${bad.map((l) => `"${l}"`).join(', ')}. Write "project: apache/repo, apache/repo".`);
-  const projects = form.scope === 'all'
-    ? ['*']
-    : form.projectsText.split(/[,\s]+/).map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const names = (text) => (text || '').split(/[,\s]+/).map((p) => p.trim().toLowerCase()).filter(Boolean);
+  const projects = form.scope === 'all' ? ['*'] : names(form.projectsText);
+  // Projects whose Workloads pages get it now, as well as offering it.
+  const addTo = names(form.addText);
   return {
     name: form.name.trim(),
     description: form.description.trim(),
     deployment: form.deployment,
     projects,
+    addTo,
     inputs,
     fixedInputs,
     repositories: parseRepositories(form.reposText),
