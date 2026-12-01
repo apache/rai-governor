@@ -112,3 +112,20 @@ def test_touchstone_verdicts_stay_out_of_review_and_ask(client, monkeypatch):
     monkeypatch.setattr("services.llm_service.call_llm", no_model)
     asked = client.post("/memory/dom-scan/recall", json={"question": "touchstone"}).json()
     assert [e["origin"] for e in asked["entries"]] == ["asvs:apache/example"]
+
+
+def test_findings_and_proposals_are_triaged_not_reviewed(client):
+    """A scan finding or a guidance proposal is decided in Triage, which sets
+    its trust; Review and its count are for the rest."""
+    client.user["uid"] = "writer"
+    origins = ("asvs:finding:apache/example", "glasswing:finding:apache/example",
+               "proposal:guidance:apache/example", "asvs:profile:apache/example")
+    for i, origin in enumerate(origins):
+        assert client.post("/memory/dom-scan/entries",
+                           json={**BODY, "summary": f"entry {i}", "origin": origin}).status_code == 201
+    queue = client.get("/memory/dom-scan/search", params={"queue": True}).json()["hits"]
+    assert [h["origin"] for h in queue] == ["asvs:profile:apache/example"]
+    browse = client.get("/memory/dom-scan/search").json()["hits"]
+    assert len(browse) == 4
+    counts = {d["domain"]: d for d in client.get("/memory/domains").json()["domains"]}["dom-scan"]
+    assert counts["review"] == 1 and counts["raw"] == 4

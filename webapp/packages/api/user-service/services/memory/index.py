@@ -38,6 +38,15 @@ def is_eval(row: Dict[str, Any]) -> bool:
     return (row.get("origin") or "").startswith(EVAL_PREFIX)
 
 
+# Scan findings and guidance proposals are decided in Triage, not reviewed:
+# a triage decision sets their trust. Out of the review queue and its count.
+_TRIAGED_RE = re.compile(r"^(?:(?:asvs|glasswing):finding:|proposal:guidance:)")
+
+
+def is_triaged(row: Dict[str, Any]) -> bool:
+    return bool(_TRIAGED_RE.match(row.get("origin") or ""))
+
+
 def _origin_in(origin: str, wants) -> bool:
     """An exact origin, or a prefix ending in ``*`` ("touchstone:*")."""
     return any(origin.startswith(w[:-1]) if w.endswith("*") else origin == w for w in wants)
@@ -201,6 +210,8 @@ class MemoryIndex:
                 continue
             if is_eval(row) and (review_queue or not asks_eval):
                 continue
+            if review_queue and is_triaged(row):
+                continue
             if disposition:
                 have = row.get("disposition")
                 if disposition == "none" and have:
@@ -348,7 +359,7 @@ class MemoryIndex:
             is_due = bool(row.get("review_by")) and row["review_by"] <= today.isoformat()
             raw += is_raw
             due += is_due
-            queue += is_raw or is_due
+            queue += (is_raw or is_due) and not is_triaged(row)
         return {"entries": live, "raw": raw, "due": due, "review": queue}
 
 

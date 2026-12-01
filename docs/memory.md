@@ -41,7 +41,7 @@ A domain you can't read answers 404, as one that doesn't exist does. A `dom-` na
 
 - **Browse** searches titles and summaries. Filter by type or trust, show only entries due for review, or include demoted and superseded ones. **Touchstone verdicts** shows those alone (see below). Pick an entry to read it beside the list.
 - **Ask** answers a question from the domain's entries. A model writes a short brief that cites the entries it used; the entries are listed alongside. If any of them is unreviewed, it says so. If nothing matches, no model is called.
-- **Review** lists raw entries and entries past their review date, oldest first. The count on the tab is how many are waiting.
+- **Review** lists raw entries and entries past their review date, oldest first. The count on the tab is how many are waiting. Scan findings and guidance proposals aren't here: they're decided in Triage, and the decision sets their trust.
 - **Triage** (Memory filtered to a scan run) is where findings get a decision. **Reopen** on a decided finding takes its decision back, however old, and the finding goes back to be decided again. What later scans added to it stays. Guidance written with the decision stays too, since other findings may share it: demote it from its own page if it was only about this one.
 - **The guidance digest** panel in Triage shows the repo's draft digest and what it changes. Each new rule lists its sources: the decisions it was drafted from, with their reasons. To fix a rule, reopen a decision that's wrong or has no reason and decide it again; the next scan drafts from the corrected decisions. **Accept this version** makes the draft what scans load.
 
