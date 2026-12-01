@@ -24,6 +24,7 @@ vi.mock('../services/memoryService', () => ({
     acceptDigest: vi.fn(),
     reopen: vi.fn(),
     triage: vi.fn(),
+    importDecisions: vi.fn(),
   },
 }));
 
@@ -190,6 +191,34 @@ describe('Triage', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('later scans still report it until it is fixed');
     fireEvent.mouseOver(within(form).getByText(/Hold out from scans/));
     await waitFor(() => expect(screen.getAllByRole('tooltip').some((t) => /Touchstone can see/.test(t.textContent))).toBe(true));
+  });
+
+  it('imports decisions from a file: preview, then record', async () => {
+    const file = { decided_by: 'tn', dispositions: [{ finding: 'FINDING-035', kind: 'fp_wrong', why: 'not reachable' }] };
+    memoryService.importDecisions
+      .mockResolvedValueOnce({ applied: false, counts: { ready: 1 }, lines: [
+        { line: 1, finding: 'FINDING-035', entry: 'mem-t-035', title: 'PubSub URL not validated', kind: 'fp_wrong', status: 'ready' }] })
+      .mockResolvedValueOnce({ applied: true, counts: { recorded: 1 }, lines: [
+        { line: 1, finding: 'FINDING-035', entry: 'mem-t-035', title: 'PubSub URL not validated', kind: 'fp_wrong', status: 'recorded' }] });
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Import decisions from a file…' }));
+    const panel = screen.getByRole('region', { name: 'Import decisions' });
+    expect(within(panel).getByRole('button', { name: 'Record' })).toBeDisabled();
+    fireEvent.change(within(panel).getByLabelText('Or paste the JSON'), { target: { value: JSON.stringify(file) } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Preview' }));
+    expect(await within(panel).findByText('will be recorded')).toBeInTheDocument();
+    expect(memoryService.importDecisions).toHaveBeenLastCalledWith('tooling', RUN, file, false);
+    const loads = memoryService.triage.mock.calls.length;
+    fireEvent.click(within(panel).getByRole('button', { name: 'Record 1 decision' }));
+    expect(await within(panel).findByText(/^Recorded\./)).toBeInTheDocument();
+    expect(memoryService.importDecisions).toHaveBeenLastCalledWith('tooling', RUN, file, true);
+    await waitFor(() => expect(memoryService.triage.mock.calls.length).toBeGreaterThan(loads));
+  });
+
+  it('offers no import without a run: report ids need one', async () => {
+    page('/memories/tooling?tab=triage');
+    await screen.findByRole('tab', { name: 'Needs a decision · 3' });
+    expect(screen.queryByRole('button', { name: 'Import decisions from a file…' })).not.toBeInTheDocument();
   });
 
   it('records a disposition with no reason and no guidance', async () => {

@@ -470,3 +470,80 @@ async def test_triage_lists_page_and_count_across_runs_and_repos(c):
     counts = {d["domain"]: d for d in c.get("/memory/domains").json()["domains"]}["tooling"]
     assert counts["triage"] == 5
     assert c.get("/memory/tooling/triage", params={"view": "bogus"}).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_decisions_import_from_a_file_for_one_run(c):
+    """A file of decisions by the report's FINDING ids, for one run: a
+    preview first, then recorded as the caller. Ids are a report's, so the
+    run picks the findings; one matching nothing or two entries is refused."""
+    from services.memory.service import bind_run
+    bind_run("run-1")
+    f1 = await _finding(c, "Session cookie survives logout")
+    await c.mem.annotate(f1, {"finding": {"global_id": "FINDING-003", "commit": "421acec"}})
+    f2 = await _finding(c, "Token on stdout")
+    await c.mem.annotate(f2, {"finding": {"global_id": "FINDING-013", "commit": "421acec"}})
+    f3 = await _finding(c, "MD5 for integrity")
+    await c.mem.annotate(f3, {"finding": {"global_id": "FINDING-022", "commit": "421acec"}})
+    # Another run of the same commit numbers its findings the same way.
+    bind_run("run-2")
+    other = await _finding(c, "Something else")
+    await c.mem.annotate(other, {"finding": {"global_id": "FINDING-003", "commit": "421acec"}})
+    bind_run(None)
+    _as(PMC)
+    c.post(f"/memory/entries/{f3}/disposition", json={"kind": "valid", "why": "real"})
+
+    lines = [
+        {"finding": "FINDING-003", "kind": "valid", "why": "Old cookies stay valid."},
+        {"finding": "FINDING-013", "kind": "fp_context", "why": "Only in dev.",
+         "guidance": {"text": "The stdout token print is a dev-only path.", "scope": "all"}},
+        {"finding": "FINDING-022", "kind": "valid"},
+        {"finding": "FINDING-099", "kind": "fp_wrong"},
+    ]
+    body = {"run": "run-1", "file": {"decided_by": "tn", "dispositions": lines}}
+    preview = c.post("/memory/tooling/dispositions/import", json=body).json()
+    assert [(l["finding"], l["status"]) for l in preview["lines"]] == [
+        ("FINDING-003", "ready"), ("FINDING-013", "ready"),
+        ("FINDING-022", "already decided"), ("FINDING-099", "not found")]
+    assert preview["lines"][0]["entry"] == f1 and preview["applied"] is False
+    assert not _row(c, f1).get("disposition")
+
+    done = c.post("/memory/tooling/dispositions/import", json={**body, "apply": True}).json()
+    assert done["counts"] == {"recorded": 2, "already decided": 1, "not found": 1}
+    d1 = _row(c, f1)["decision"]
+    assert d1["kind"] == "valid" and d1["why"] == "Old cookies stay valid. (triaged by tn)"
+    assert d1["by"] == "human:asf:pmc"
+    assert _row(c, f2)["decision"]["guidance_id"]
+    assert not _row(c, other).get("disposition")
+
+    # Decided another way already: refused, not overwritten.
+    again = c.post("/memory/tooling/dispositions/import", json={"run": "run-1", "apply": True, "file": {
+        "dispositions": [{"finding": "FINDING-003", "kind": "fp_wrong"}]}}).json()
+    assert again["lines"][0]["status"] == "refused" and _row(c, f1)["decision"]["kind"] == "valid"
+
+    # The report must be the run's.
+    wrong = c.post("/memory/tooling/dispositions/import", json={"run": "run-1", "file": {
+        "report": "ASVS/somewhere/else", "dispositions": lines}})
+    assert wrong.status_code == 409 and "isn't the one" in wrong.json()["detail"]
+    assert c.post("/memory/tooling/dispositions/import", json={"run": "run-1", "file": {
+        "dispositions": [{"kind": "valid"}]}}).status_code == 422
+    _as(COMMITTER)
+    assert c.post("/memory/tooling/dispositions/import", json=body).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_decisions_import_finds_what_the_run_found_again(c):
+    """A finding the run matched to an earlier entry is that entry: the
+    report's id is in its seen_again."""
+    from services.memory.service import bind_run
+    bind_run("run-old")
+    old = await _finding(c, "Session not rotated")
+    await c.mem.annotate(old, {"finding": {"global_id": "FINDING-020"}})
+    bind_run(None)
+    row = c.db.get(INDEX_DB, old)
+    c.db.save(INDEX_DB, old, {**row, "seen_in_runs": ["run-new"],
+                              "evidence": {**row["evidence"], "seen_again": [{"commit": "abc", "finding_id": "FINDING-007"}]}})
+    _as(PMC)
+    out = c.post("/memory/tooling/dispositions/import", json={"run": "run-new", "file": {
+        "dispositions": [{"finding": "FINDING-007", "kind": "by_design"}]}}).json()
+    assert out["lines"][0]["status"] == "ready" and out["lines"][0]["entry"] == old

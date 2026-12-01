@@ -46,6 +46,93 @@ const suggestSx = { height: 20, fontSize: '0.7rem', bgcolor: '#eff6ff', color: '
 const decidedSx = { height: 20, fontSize: '0.7rem', bgcolor: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0' };
 const darkBtn = { bgcolor: '#18181b', textTransform: 'none', '&:hover': { bgcolor: '#27272a' } };
 
+// Decisions from a JSON file (someone's agent triaged the report): preview
+// which line matches which of the run's findings, then record them as you.
+// The report's FINDING ids are only unique within one run, so it needs one.
+//   { "report": "<output directory>", "decided_by": "<uid>",
+//     "dispositions": [{ "finding": "FINDING-003", "kind": "valid", "why": "..." }, ...] }
+const IMPORT_STATUS = {
+  ready: 'will be recorded', recorded: 'recorded', 'already decided': 'already decided the same way',
+  'not found': 'no such finding in this run', ambiguous: 'matches more than one entry', refused: 'refused',
+};
+
+function ImportDecisions({ domain, run, onDone }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [out, setOut] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const send = async (apply) => {
+    setBusy(true);
+    setError(null);
+    try {
+      let file;
+      try { file = JSON.parse(text); } catch { throw new Error('That is not JSON.'); }
+      const res = await memoryService.importDecisions(domain, run, file, apply);
+      setOut(res);
+      if (apply) onDone?.();
+    } catch (e) {
+      setError(e.message);
+    }
+    setBusy(false);
+  };
+
+  if (!open) {
+    return (
+      <Button size="small" sx={{ textTransform: 'none', mb: 1 }} onClick={() => setOpen(true)}>
+        Import decisions from a file…
+      </Button>
+    );
+  }
+  const ready = out && !out.applied ? (out.counts?.ready || 0) : 0;
+  return (
+    <Paper variant="outlined" sx={{ p: 2, mb: 2 }} component="section" aria-label="Import decisions">
+      <Typography variant="subtitle2">Import decisions for this run</Typography>
+      <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
+        A JSON file with <code>report</code>, <code>decided_by</code> and <code>dispositions</code>, each naming a finding by its
+        report id (<code>FINDING-003</code>) with a <code>kind</code> and optional <code>why</code>, <code>duplicate_of</code>,
+        {' '}<code>filed_as</code> and <code>guidance</code>. Preview first; recording makes them your decisions, noting who triaged.
+      </Typography>
+      <Button size="small" component="label" sx={{ textTransform: 'none' }}>
+        Choose file
+        <input hidden type="file" accept=".json,application/json" aria-label="Decisions file"
+          onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setText(await f.text()); setOut(null); } }} />
+      </Button>
+      <TextField
+        label="Or paste the JSON" multiline minRows={4} maxRows={14} fullWidth size="small" sx={{ my: 1 }}
+        value={text} onChange={(e) => { setText(e.target.value); setOut(null); }}
+        inputProps={{ style: { fontFamily: 'monospace', fontSize: 12 } }}
+      />
+      <Stack direction="row" spacing={1}>
+        <Button size="small" variant="outlined" disabled={busy || !text.trim()} onClick={() => send(false)}
+          sx={{ textTransform: 'none' }}>Preview</Button>
+        <Button size="small" variant="contained" disabled={busy || !ready} onClick={() => send(true)} sx={darkBtn}>
+          {ready ? `Record ${ready} ${ready === 1 ? 'decision' : 'decisions'}` : 'Record'}
+        </Button>
+        <Button size="small" onClick={() => { setOpen(false); setOut(null); setText(''); }} sx={{ textTransform: 'none' }}>Close</Button>
+      </Stack>
+      {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+      {out && (
+        <Box sx={{ mt: 1.5 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {out.applied ? 'Recorded. ' : 'Preview. '}
+            {Object.entries(out.counts || {}).map(([k, n]) => `${n} ${IMPORT_STATUS[k] || k}`).join(' · ')}
+          </Typography>
+          <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5, fontSize: 13, maxHeight: 320, overflow: 'auto' }}>
+            {out.lines.map((l) => (
+              <li key={l.line}>
+                <code>{l.finding}</code>{l.title && <> · {l.title}</>} · {l.kind ? kindLabel(l.kind) : ''}
+                {' · '}<b>{IMPORT_STATUS[l.status] || l.status}</b>{l.detail && <>: {l.detail}</>}
+              </li>
+            ))}
+          </Box>
+        </Box>
+      )}
+    </Paper>
+  );
+}
+
 // Findings per page: the server pages each list (GET /memory/{domain}/triage).
 const PAGE = 50;
 
@@ -636,6 +723,7 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
         </Box>
       )}
       {digests.map((r) => <DigestPanel key={r} domain={domain} repo={r} canReview={canReview} />)}
+      {canReview && run && <ImportDecisions domain={domain} run={run} onDone={async () => { await load(); onReviewed?.(); }} />}
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1.5 }} role="tablist" aria-label="Which findings">
         {FILTERS.filter((f) => f.key !== 'unlocated' || counts.unlocated > 0).map((f) => (
           <Chip

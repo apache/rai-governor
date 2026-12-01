@@ -44,7 +44,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from fastapi import HTTPException
 
 from .entry import Entry, EntryError, EntryType, Status, TrustTier
-from .index import INDEX_DB, MAX_SEEN_RUNS
+from .index import INDEX_DB, MAX_SEEN_RUNS, in_run
 from .service import (
     REVIEW_INTERVAL_DAYS,
     REVIEWS_DB,
@@ -180,6 +180,107 @@ class Triage:
         if entry.front.author == reviewer:
             raise OwnEntry("You wrote this entry; someone else has to decide on it")
         return entry
+
+    async def import_decisions(self, domain: str, run: str, lines: List[Dict[str, Any]], reviewer: str,
+                               report: Optional[str] = None, decided_by: Optional[str] = None,
+                               apply: bool = False, may_read=None, may_review=None) -> Dict[str, Any]:
+        """Decisions from a file, one per finding of one run's report.
+
+        A line names its finding by the report's id (``finding``, e.g.
+        FINDING-003) or by memory id (``entry``). Report ids are only unique
+        within one report, so the run is given, and a line matches among
+        what that run wrote, or found again (an earlier entry whose
+        ``seen_again`` has the id). A line that matches no entry or more than
+        one is refused, never guessed. ``report``, when given, must appear in
+        a matched entry's text (its Report: line): a check that the file and
+        the run are the same report.
+
+        Without ``apply``, nothing is recorded: the result is the preview.
+        Each line is recorded as the caller, as its own batch, with
+        "(triaged by <decided_by>)" added to its reason. A finding already
+        decided the same way is left; decided another way, it is refused
+        (reopen it first)."""
+        if may_read is not None and not may_read(domain):
+            raise NotFound(domain)
+        if may_review is not None and not may_review(domain):
+            raise Refused(f"You can read {domain} but not decide on it")
+        rows = await asyncio.to_thread(self.s.index.db.find, INDEX_DB, {"domain": domain}, None, None)
+        rows = [r for r in rows if in_run(r, run) and _FINDING_ORIGIN.match(r.get("origin") or "")]
+        if not rows:
+            raise Refused(f"run {run} has no scan findings in {domain}")
+
+        def matches(line: Dict[str, Any]) -> List[Dict[str, Any]]:
+            if line.get("entry"):
+                return [r for r in rows if r.get("id") == line["entry"]]
+            fid = line.get("finding")
+            out = []
+            for r in rows:
+                ev = r.get("evidence") or {}
+                if r.get("run") == run and (ev.get("finding") or {}).get("global_id") == fid:
+                    out.append(r)
+                elif r.get("run") != run and any(s.get("finding_id") == fid for s in ev.get("seen_again") or []):
+                    out.append(r)
+            return out
+
+        report_ok = None
+        if report:
+            first = next((r for r in rows if r.get("run") == run), None)
+            if first is not None:
+                body = (await self.s.get(first["id"])).body or ""
+                report_ok = report.strip().strip("/") in body
+                if not report_ok:
+                    raise Refused(f"the file's report {report!r} isn't the one run {run} wrote; "
+                                  "check the run id")
+
+        out, taken = [], {}
+        for i, line in enumerate(lines):
+            ref = line.get("finding") or line.get("entry")
+            res: Dict[str, Any] = {"line": i + 1, "finding": ref, "kind": line.get("kind")}
+            found = matches(line)
+            if not found:
+                out.append({**res, "status": "not found"})
+                continue
+            if len(found) > 1:
+                out.append({**res, "status": "ambiguous", "detail": ", ".join(r["id"] for r in found)})
+                continue
+            row = found[0]
+            res.update(entry=row["id"], title=row.get("title"))
+            if row["id"] in taken:
+                out.append({**res, "status": "refused", "detail": f"same finding as line {taken[row['id']]}"})
+                continue
+            taken[row["id"]] = i + 1
+            have = row.get("disposition")
+            if have == line.get("kind"):
+                out.append({**res, "status": "already decided"})
+                continue
+            if have:
+                out.append({**res, "status": "refused",
+                            "detail": f"already decided as {have}; reopen it in Triage first"})
+                continue
+            if not apply:
+                out.append({**res, "status": "ready"})
+                continue
+            why = (line.get("why") or "").strip()
+            if decided_by:
+                why = f"{why} (triaged by {decided_by})".strip()
+            try:
+                done = await self.dispose(
+                    [row["id"]], Kind(line["kind"]), reviewer, why,
+                    duplicate_of=line.get("duplicate_of"), filed_as=line.get("filed_as"),
+                    guidance=line.get("guidance"), may_read=may_read, may_review=may_review,
+                    holdout=bool(line.get("holdout")))
+            except Refused as exc:
+                out.append({**res, "status": "refused", "detail": str(exc)})
+                continue
+            if done.get("applied"):
+                out.append({**res, "status": "recorded", "batch": done["batch"]})
+            else:
+                out.append({**res, "status": "refused",
+                            "detail": (done.get("skipped") or [{}])[0].get("reason") or "not applied"})
+        counts: Dict[str, int] = {}
+        for r in out:
+            counts[r["status"]] = counts.get(r["status"], 0) + 1
+        return {"run": run, "applied": apply, "report_checked": report_ok, "counts": counts, "lines": out}
 
     async def reopen(self, entry_id: str, reviewer: str, why: str = "",
                      may_read=None, may_review=None) -> Dict[str, Any]:

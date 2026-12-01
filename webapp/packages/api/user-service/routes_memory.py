@@ -113,6 +113,27 @@ class DispositionBody(BaseModel):
     holdout: bool = False
 
 
+class ImportLine(DispositionBody):
+    # The report's id for the finding (FINDING-003), or its memory id.
+    finding: Optional[str] = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
+    entry: Optional[str] = Field(None, max_length=64, pattern=r"^mem-[A-Za-z0-9_-]+$")
+
+
+class ImportFile(BaseModel):
+    # The report the ids belong to: its output directory. A check only;
+    # the run is what picks the findings.
+    report: Optional[str] = Field(None, max_length=300)
+    decided_by: Optional[str] = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_.@-]+$")
+    dispositions: List[ImportLine] = Field(..., min_length=1, max_length=2000)
+
+
+class ImportBody(BaseModel):
+    run: str = Field(..., min_length=1, max_length=64)
+    file: ImportFile
+    # False: a preview, nothing recorded.
+    apply: bool = False
+
+
 class BatchDispositionBody(DispositionBody):
     ids: List[str] = Field(..., min_length=1, max_length=1000)
 
@@ -535,6 +556,32 @@ async def dispose_entry(
     reason, and for "needs context" and "by design" a guidance entry. Undo
     with the batch id it returns."""
     return _single(await _dispose(db, user, [entry_id], body))
+
+
+@router.post("/{domain}/dispositions/import", dependencies=_write_limit)
+async def import_dispositions(
+    domain: str,
+    body: ImportBody,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    """Decisions from a file for one run's findings, by the report's
+    FINDING ids. apply=false previews: which line matches which finding,
+    and what would be refused. apply=true records each as the caller."""
+    for i, line in enumerate(body.file.dispositions):
+        if bool(line.finding) == bool(line.entry):
+            raise HTTPException(status_code=422, detail=f"line {i + 1}: give finding or entry, one of them")
+    may_read, may_review = _gates(user)
+    try:
+        return await _triage(db).import_decisions(
+            _domain(domain, user), body.run,
+            [l.model_dump(mode="json", exclude_none=True) for l in body.file.dispositions],
+            human_author(user["uid"]), report=body.file.report, decided_by=body.file.decided_by,
+            apply=body.apply, may_read=may_read, may_review=may_review)
+    except NotFound:
+        raise HTTPException(status_code=404, detail=f"No memory domain {domain!r}")
+    except Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 class ReopenBody(BaseModel):

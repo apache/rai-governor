@@ -151,6 +151,14 @@ const memoryService = {
     return request(`/memory/${enc(domain)}/guidance?${params}`);
   },
 
+  // Decisions from a file for one run's findings (by the report's FINDING ids).
+  // apply false: a preview, nothing recorded.
+  importDecisions(domain, run, file, apply) {
+    return request(`/memory/${enc(domain)}/dispositions/import`, {
+      method: 'POST', body: JSON.stringify({ run, file, apply: Boolean(apply) }),
+    });
+  },
+
   // One page of a Triage list, with every list's count and the repos there are.
   // view: needs | suggested | proposals | decided | unlocated. run: that run's; none, the domain's.
   triage(domain, { view, run, repo, offset, limit } = {}) {
