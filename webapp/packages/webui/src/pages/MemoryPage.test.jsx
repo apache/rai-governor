@@ -1,6 +1,6 @@
 // Memory page (ISSUE-026): domain, tabs, and the off state.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { renderWithRouter } from '../test/testUtils';
 import MemoryPage from './MemoryPage';
@@ -48,8 +48,11 @@ describe('MemoryPage', () => {
     await screen.findByText('Nothing recorded in this domain yet.');
     expect(memoryService.search).toHaveBeenLastCalledWith('dom-scan', expect.not.objectContaining({ origins: expect.anything() }));
     fireEvent.click(screen.getByRole('button', { name: 'Touchstone verdicts' }));
-    await vi.waitFor(() => expect(memoryService.search).toHaveBeenLastCalledWith(
+    await waitFor(() => expect(memoryService.search).toHaveBeenLastCalledWith(
       'dom-scan', expect.objectContaining({ origins: ['touchstone:*'] })));
+    // Let the search it started settle, so its update lands inside the test.
+    expect(await screen.findByRole('button', { name: 'Touchstone verdicts', pressed: true })).toBeInTheDocument();
+    expect(await screen.findByText('Nothing recorded in this domain yet.')).toBeInTheDocument();
   });
 
   it('says so when memory is off', async () => {
