@@ -22,6 +22,7 @@ import {
   RadioGroup,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import memoryService from '../../services/memoryService';
@@ -177,10 +178,12 @@ function DispositionForm({ hits, suggestion, onDone, batch }) {
       <RadioGroup value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Disposition">
         {KINDS.map((k) => (
           <Box key={k.kind}>
-            <FormControlLabel
-              value={k.kind} control={<Radio size="small" />}
-              label={<Typography variant="body2"><b>{k.label}</b>: {k.hint}</Typography>}
-            />
+            <Tooltip title={k.effect} placement="left" describeChild>
+              <FormControlLabel
+                value={k.kind} control={<Radio size="small" />}
+                label={<Typography variant="body2"><b>{k.label}</b>: {k.hint}</Typography>}
+              />
+            </Tooltip>
             {kind === k.kind && k.kind === 'duplicate' && (
               <TextField size="small" label="Duplicate of (finding, issue or PR)" value={dup}
                 onChange={(e) => setDup(e.target.value)} sx={{ ml: 4, maxWidth: 420 }} />
@@ -196,6 +199,8 @@ function DispositionForm({ hits, suggestion, onDone, batch }) {
         ))}
       </RadioGroup>
       <TextField size="small" label="Why (optional, recorded with the decision)" value={why} onChange={(e) => setWhy(e.target.value)} />
+      <Tooltip placement="left" describeChild
+        title="For evaluating scans: later scans aren't told of this decision, so Touchstone can see whether they find it again on their own. It counts as told after three later scans find it.">
       <FormControlLabel
         control={<Checkbox size="small" checked={holdout} onChange={(e) => setHoldout(e.target.checked)} />}
         label={(
@@ -204,6 +209,7 @@ function DispositionForm({ hits, suggestion, onDone, batch }) {
           </Typography>
         )}
       />
+      </Tooltip>
       {suggestion?.kind && (
         <Typography variant="caption" color="text.secondary">
           A suggestion is only a starting point: nothing is decided until you record it.

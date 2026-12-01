@@ -30,10 +30,14 @@ export function choicesFor(tier) {
   const keep = {
     action: 'keep', disc: tier, verb: 'Keep',
     label: `Keep ${tier}`, help: 'still holds; reset the review date',
+    tip: 'Trust stays as it is; the entry leaves the review queue until the review date.',
   };
-  const curate = { action: 'curate', disc: 'curated', verb: 'Curate', label: 'Curate', help: 'read and summarised; fit to cite' };
-  const verify = { action: 'verify', disc: 'verified', verb: 'Verify', label: 'Verify', help: 'checked against the source, safe to act on' };
-  const demote = { action: 'demote', disc: null, verb: 'Demote', label: 'Demote', help: 'wrong or no longer true; kept in history, out of search' };
+  const curate = { action: 'curate', disc: 'curated', verb: 'Curate', label: 'Curate', help: 'read and summarised; fit to cite',
+    tip: 'Trust becomes curated: you have read it and it is fit to cite. Needs a reason.' };
+  const verify = { action: 'verify', disc: 'verified', verb: 'Verify', label: 'Verify', help: 'checked against the source, safe to act on',
+    tip: 'Trust becomes verified: checked against the code or the source it cites, safe to act on. Needs a reason.' };
+  const demote = { action: 'demote', disc: null, verb: 'Demote', label: 'Demote', help: 'wrong or no longer true; kept in history, out of search',
+    tip: 'Out of search, Ask and agents\' reads; kept in history. Needs a reason.' };
   if (tier === 'raw') return [curate, verify, keep, demote];
   if (tier === 'curated') return [keep, verify, demote];
   return [keep, demote];

@@ -57,6 +57,14 @@ describe('ReviewTab', () => {
     await waitFor(() => expect(memoryService.get).toHaveBeenLastCalledWith('mem-scan-b'));
   });
 
+  it('says what each decision does to the entry', async () => {
+    memoryService.search.mockResolvedValue({ hits: [hit('mem-scan-a')] });
+    renderWithRouter(<ReviewTab domain="dom-scan" you={BOB} />);
+    await screen.findByRole('button', { name: 'Curate entry' });
+    fireEvent.mouseOver(screen.getByText('read and summarised; fit to cite', { exact: false }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Trust becomes curated');
+  });
+
   it('will not let the author review their own entry', async () => {
     memoryService.search.mockResolvedValue({ hits: [hit('mem-scan-a', { author: BOB.author })] });
     renderWithRouter(<ReviewTab domain="dom-scan" you={BOB} />);

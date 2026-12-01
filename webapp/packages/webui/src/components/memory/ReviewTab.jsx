@@ -14,6 +14,7 @@ import {
   RadioGroup,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import BlockIcon from '@mui/icons-material/Block';
@@ -59,6 +60,7 @@ function Decision({ entry, you, kind, onDone, onSkip }) {
             key={c.action} variant="outlined"
             sx={{ px: 1.5, py: 0.25, borderColor: c.action === action ? '#18181b' : undefined }}
           >
+            <Tooltip title={c.tip} placement="left" describeChild>
             <FormControlLabel
               value={c.action}
               control={<Radio size="small" />}
@@ -70,6 +72,7 @@ function Decision({ entry, you, kind, onDone, onSkip }) {
                 </Box>
               )}
             />
+            </Tooltip>
           </Paper>
         ))}
       </RadioGroup>

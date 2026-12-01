@@ -8,12 +8,20 @@
 //   suggested: { kind, confidence, why, guidance, duplicate_of, scope }
 //   seen_again: [{ commit, finding_id }]   later scans that found it again
 
+// effect: what recording it does (Triage's tooltips). Later scans are told
+// of every decision but valid ("already decided"); guidance goes to every
+// later scan of the repo.
 export const KINDS = [
-  { kind: 'valid', label: 'Valid', hint: 'worth fixing' },
-  { kind: 'duplicate', label: 'Duplicate', hint: 'of a finding, issue or PR' },
-  { kind: 'fp_wrong', label: 'False positive', hint: 'the finding is wrong' },
-  { kind: 'fp_context', label: 'False positive', hint: 'the scanner lacked context · writes guidance' },
-  { kind: 'by_design', label: 'By design', hint: 'or accepted risk · writes guidance as a decision' },
+  { kind: 'valid', label: 'Valid', hint: 'worth fixing',
+    effect: 'Real and worth fixing. The finding becomes verified; later scans still report it until it is fixed.' },
+  { kind: 'duplicate', label: 'Duplicate', hint: 'of a finding, issue or PR',
+    effect: 'Already covered elsewhere. The finding is demoted, and later scans are told it was decided.' },
+  { kind: 'fp_wrong', label: 'False positive', hint: 'the finding is wrong',
+    effect: 'The finding is wrong. It is demoted, and later scans are told not to report it again.' },
+  { kind: 'fp_context', label: 'False positive', hint: 'the scanner lacked context · writes guidance',
+    effect: 'Wrong because the scanner lacked context. Demoted, later scans are told, and guidance you write goes to every later scan of the repo.' },
+  { kind: 'by_design', label: 'By design', hint: 'or accepted risk · writes guidance as a decision',
+    effect: 'Real, but intended or an accepted risk. Verified, later scans are told it was decided, and guidance you write goes to every later scan.' },
 ];
 
 export const WRITES_GUIDANCE = ['fp_context', 'by_design'];

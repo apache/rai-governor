@@ -183,6 +183,15 @@ describe('Triage', () => {
       expect.objectContaining({ kind: 'by_design', why: 'the project declined these', guidance: { text: 'Declined.', scope: 'all', always: false } })));
   });
 
+  it('says what each disposition does, and what holding out does', async () => {
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    const form = await screen.findByRole('form', { name: 'Decide on this finding' });
+    fireEvent.mouseOver(within(form).getByText('worth fixing', { exact: false }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('later scans still report it until it is fixed');
+    fireEvent.mouseOver(within(form).getByText(/Hold out from scans/));
+    await waitFor(() => expect(screen.getAllByRole('tooltip').some((t) => /Touchstone can see/.test(t.textContent))).toBe(true));
+  });
+
   it('records a disposition with no reason and no guidance', async () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
     const form = await screen.findByRole('form', { name: 'Decide on this finding' });
