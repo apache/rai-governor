@@ -402,3 +402,24 @@ async def test_reopen_needs_a_decision_and_a_reviewer(c):
     _as(OTHER_PMC)
     assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 404
     assert _row(c, f)["decision"]["kind"] == "fp_wrong"
+
+
+@pytest.mark.asyncio
+async def test_a_digest_draft_lists_what_each_rule_cites(c):
+    """Each draft rule comes with the entries it cites and their decisions,
+    so a rule can be checked against what it was drafted from."""
+    f1, f2 = await _finding(c, "A"), await _finding(c, "B")
+    admin = AgentMemory(c.db, "asvs_consolidate", user_id="asf:root", is_site_admin=True)
+    elsewhere = await admin.write(summary="x", body="x", domain="dom-scan")
+    _as(PMC)
+    c.post(f"/memory/entries/{f1}/disposition", json={"kind": "fp_wrong", "why": "disputed"})
+    rule = f"- Don't report double-encoding. [{f1}, {f2}, {elsewhere}, mem-tooling-gone]"
+    d = await c.mem.write(summary="Digest v1", body=f"## Rules\n{rule}\n- No cites here\n",
+                          origin=f"guidance:digest:{REPO}", type="convention", model="m")
+    view = c.get("/memory/tooling/digest", params={"repo": REPO}).json()
+    assert view["draft"]["id"] == d
+    assert view["cites"] == {rule: [f1, f2, elsewhere, "mem-tooling-gone"], "- No cites here": []}
+    assert sorted(view["sources"]) == sorted([f1, f2])
+    s1 = view["sources"][f1]
+    assert s1["title"] == "A" and s1["disposition"] == "fp_wrong" and s1["why"] == "disputed"
+    assert view["sources"][f2]["disposition"] is None and "evidence" not in s1

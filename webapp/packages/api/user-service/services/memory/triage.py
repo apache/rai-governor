@@ -56,6 +56,7 @@ from .service import (
     WriteRequest,
     _CURRENT_RUN,
     _TIER_RANK,
+    _summary,
 )
 
 USAGE_DB = "memory_usage"
@@ -492,7 +493,9 @@ class Triage:
 
     async def digest_view(self, domain: str, repo: str) -> Dict[str, Any]:
         """The accepted digest, the newest draft after it, and what the draft
-        changes, rule by rule (a rule is a "- " line)."""
+        changes, rule by rule (a rule is a "- " line). For the draft's rules,
+        the entries each cites and those entries' decisions, so a person can
+        check a rule against what it was drafted from."""
         current = await self.current_digest([domain], repo)
         rows = await asyncio.to_thread(self._rows, [domain], [digest_origin(repo)])
         drafts = [r for r in rows if (r.get("trust_tier") or "raw") == "raw"
@@ -509,7 +512,18 @@ class Triage:
             diff = {"added": [x for x in new if x not in old],
                     "removed": [x for x in old if x not in new],
                     "kept": [x for x in new if x in old]}
+        cites, sources = {}, {}
+        if draft:
+            cites = {rule: _cites(rule) for rule in _rules(draft["body"])}
+            wanted = list(dict.fromkeys(i for ids in cites.values() for i in ids))[:MAX_DIGEST_SOURCES]
+            for i in wanted:
+                row = await asyncio.to_thread(self.s.index.get, i)
+                if row and row.get("domain") == domain:   # only what this domain's readers may see
+                    s = _summary(row)
+                    s.pop("evidence", None)
+                    sources[i] = s
         return {"repo": repo, "current": current, "draft": draft, "diff": diff,
+                "cites": cites, "sources": sources,
                 "pending": await self.decisions_since(domain, repo, current)}
 
     async def decisions_since(self, domain: str, repo: str, current) -> int:
@@ -622,3 +636,15 @@ class Triage:
 
 def _rules(body: str) -> List[str]:
     return [l.strip() for l in (body or "").splitlines() if l.strip().startswith("- ")]
+
+
+# A digest rule ends with the entries it came from: "... [mem-scan-a1, mem-scan-b2]".
+_CITE = re.compile(r"^mem-[A-Za-z0-9_-]+$")
+MAX_DIGEST_SOURCES = 500
+
+
+def _cites(rule: str) -> List[str]:
+    ids = []
+    for group in re.findall(r"\[([^\[\]]+)\]", rule):
+        ids += [t.strip() for t in group.split(",") if _CITE.match(t.strip())]
+    return list(dict.fromkeys(ids))

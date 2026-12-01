@@ -437,9 +437,51 @@ function ProposalBatchBar({ ids, onDone, onClear }) {
   );
 }
 
+// What one draft rule was drafted from: the entries it cites, each with its
+// decision and reason. A rule that misreads them is fixed here, at the
+// decision (Reopen, then decide again), so the next draft gets it right.
+function RuleSources({ ids, sources, canReview, onChanged }) {
+  return (
+    <Box component="ul" sx={{ m: 0, mt: 0.5, mb: 1, pl: 2.5, color: '#3f3f46' }}>
+      {ids.map((id) => {
+        const s = sources[id];
+        if (!s) return <li key={id}><code>{id}</code> · not found here</li>;
+        const link = <RouterLink to={`/memories/entries/${encodeURIComponent(id)}`}>{s.title || s.summary || id}</RouterLink>;
+        if (!s.disposition) {
+          return <li key={id}>{link} · {isFinding(s) ? 'not decided' : `guidance, ${s.trust_tier}`}{s.status ? `, ${s.status}` : ''}</li>;
+        }
+        return (
+          <li key={id}>
+            {link} · <b>{kindLabel(s.disposition)}</b>
+            {s.why ? <> · {s.why}</> : <i style={{ color: '#b45309' }}> · no reason recorded</i>}
+            {s.decided_by && <span style={{ color: '#71717a' }}> · {s.decided_by}</span>}
+            {canReview && <ReopenButton id={id} onDone={onChanged} />}
+          </li>
+        );
+      })}
+    </Box>
+  );
+}
+
 // The repo's guidance digest: what scans are given now, the draft after
 // it and what it changes, with Accept. The next scan of the repo drafts a
 // new version when decisions are newer than the accepted one.
+function AddedRule({ rule, ids, sources, canReview, onChanged }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li style={{ color: '#065f46' }}>
+      Added: {rule.replace(/^- /, '')}
+      {ids.length > 0 && (
+        <Button size="small" sx={{ textTransform: 'none', py: 0, minWidth: 0, ml: 0.5 }} aria-expanded={open}
+          onClick={() => setOpen(!open)}>
+          {open ? 'Hide sources' : `${ids.length} ${ids.length === 1 ? 'source' : 'sources'}`}
+        </Button>
+      )}
+      {open && <RuleSources ids={ids} sources={sources} canReview={canReview} onChanged={onChanged} />}
+    </li>
+  );
+}
+
 export function DigestPanel({ domain, repo, canReview }) {
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
@@ -450,7 +492,7 @@ export function DigestPanel({ domain, repo, canReview }) {
   useEffect(() => { load(); }, [load]);
   if (error) return <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>;
   if (!view) return null;
-  const { current, draft, diff, pending } = view;
+  const { current, draft, diff, pending, cites = {}, sources = {} } = view;
   return (
     <Paper variant="outlined" sx={{ p: 2, mb: 2 }} component="section" aria-label={`Guidance digest for ${repo}`}>
       <Typography variant="subtitle2">Guidance digest · {repo}</Typography>
@@ -467,7 +509,8 @@ export function DigestPanel({ domain, repo, canReview }) {
             A new version is waiting: {diff.added.length} added, {diff.removed.length} removed, {diff.kept.length} unchanged
           </Typography>
           <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5, fontSize: 13 }}>
-            {diff.added.map((r) => <li key={`a${r}`} style={{ color: '#065f46' }}>Added: {r.replace(/^- /, '')}</li>)}
+            {diff.added.map((r) => <AddedRule key={`a${r}`} rule={r} ids={cites[r] || []} sources={sources}
+              canReview={canReview} onChanged={load} />)}
             {diff.removed.map((r) => <li key={`r${r}`} style={{ color: '#b91c1c' }}>Removed: {r.replace(/^- /, '')}</li>)}
           </Box>
           {canReview && (
@@ -480,7 +523,8 @@ export function DigestPanel({ domain, repo, canReview }) {
             </Button>
           )}
           <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
-            Until you accept it, scans keep the last accepted version.
+            Until you accept it, scans keep the last accepted version. To fix a rule, open its sources,
+            reopen a decision that's wrong and decide it again; the next scan drafts from the corrected decisions.
           </Typography>
         </Box>
       )}

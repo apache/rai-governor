@@ -209,6 +209,32 @@ describe('Triage', () => {
     expect(await screen.findByText('Accepted: written as your guidance')).toBeInTheDocument();
   });
 
+  it('a draft rule lists the decisions it came from, and a wrong one can be reopened', async () => {
+    const rule = '- Do not report double-encoding. [mem-t-006, mem-t-g1, mem-t-gone]';
+    memoryService.digest.mockResolvedValue({
+      repo: REPO, current: null, pending: 0,
+      draft: { id: 'd2', body: `${rule}\n` }, diff: { added: [rule], removed: [], kept: [] },
+      cites: { [rule]: ['mem-t-006', 'mem-t-g1', 'mem-t-gone'] },
+      sources: {
+        'mem-t-006': { id: 'mem-t-006', title: 'Redirect double-encoding', origin: `asvs:finding:${REPO}`,
+          disposition: 'fp_context', why: null, decided_by: 'human:asf:akm' },
+        'mem-t-g1': { id: 'mem-t-g1', title: 'Redirects', origin: `guidance:context:${REPO}`, type: 'decision', trust_tier: 'curated' },
+      },
+    });
+    memoryService.reopen.mockResolvedValue({ reopened: 'mem-t-006' });
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    fireEvent.click(await screen.findByRole('button', { name: '3 sources' }));
+    const panel = screen.getByRole('region', { name: `Guidance digest for ${REPO}` });
+    expect(within(panel).getByRole('link', { name: 'Redirect double-encoding' })).toBeInTheDocument();
+    expect(within(panel).getByText(/no reason recorded/)).toBeInTheDocument();
+    expect(within(panel).getByText(/guidance, curated/)).toBeInTheDocument();
+    expect(within(panel).getByText(/not found here/)).toBeInTheDocument();
+    const loads = memoryService.digest.mock.calls.length;
+    fireEvent.click(within(panel).getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(memoryService.reopen).toHaveBeenCalledWith('mem-t-006'));
+    await waitFor(() => expect(memoryService.digest.mock.calls.length).toBeGreaterThan(loads));
+  });
+
   it('a new digest version shows what it changes, and loads only once accepted', async () => {
     memoryService.digest.mockResolvedValue({
       repo: REPO, current: { id: 'd1', created: '2026-11-10T00:00:00Z' }, pending: 0,
