@@ -216,6 +216,22 @@ describe('Triage', () => {
     await waitFor(() => expect(memoryService.triage.mock.calls.length).toBeGreaterThan(loads));
   });
 
+  it('shows an example decisions file, and copies it', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Import decisions from a file…' }));
+    const panel = screen.getByRole('region', { name: 'Import decisions' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Show an example' }));
+    const example = JSON.parse(within(panel).getByLabelText('Example decisions file').textContent);
+    expect(example.dispositions.map((d) => d.kind).sort()).toEqual(['by_design', 'duplicate', 'fp_context', 'fp_wrong', 'valid']);
+    expect(example.dispositions.every((d) => d.finding && d.title)).toBe(true);
+    expect(within(panel).getByRole('link', { name: 'Full reference' })).toHaveAttribute('href', expect.stringContaining('docs/memory.md'));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Copy' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(JSON.stringify(example, null, 2)));
+    expect(await within(panel).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
   it('offers no import without a run: report ids need one', async () => {
     page('/memories/tooling?tab=triage');
     await screen.findByRole('tab', { name: 'Needs a decision · 3' });

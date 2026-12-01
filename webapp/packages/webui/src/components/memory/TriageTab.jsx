@@ -56,6 +56,63 @@ const IMPORT_STATUS = {
   'not found': 'no such finding in this run', ambiguous: 'matches more than one entry', refused: 'refused',
 };
 
+// What a decisions file looks like: shown under the import, copyable into
+// an agent's prompt.
+const IMPORT_EXAMPLE = JSON.stringify({
+  report: 'ASVS/llmao-experiments/tooling-agenda/tooling-agenda-2026-11-12-421acec',
+  decided_by: 'tn',
+  dispositions: [
+    { finding: 'FINDING-003', title: 'Logout does not invalidate session cookies', kind: 'valid',
+      why: 'Signed cookie with no server-side record.', filed_as: 'https://github.com/apache/tooling-agenda/issues/1211' },
+    { finding: 'FINDING-005', title: 'No session invalidation on account disablement', kind: 'duplicate',
+      duplicate_of: 'FINDING-003', why: 'Same root cause.' },
+    { finding: 'FINDING-021', title: 'No Origin header validation in WebSocket handshake', kind: 'fp_wrong',
+      why: 'check_websocket checks Origin before the handshake.' },
+    { finding: 'FINDING-022', title: 'Insecure MD5 for report integrity', kind: 'fp_context',
+      why: 'An optional concurrency token, not an integrity control.',
+      guidance: { text: 'The MD5 digest in reporter.py is a stale-write token, not a security control.', scope: 'all' } },
+    { finding: 'FINDING-088', title: 'CSP lacks report-uri', kind: 'by_design', why: 'Documented choice in security_headers.py.' },
+  ],
+}, null, 2);
+
+const DOCS_URL = 'https://github.com/apache/rai-governor/blob/main/docs/memory.md#api';
+
+function ImportExample() {
+  const [show, setShow] = useState(false);
+  const [copied, setCopied] = useState(false);
+  return (
+    <Box sx={{ mb: 1 }}>
+      <Button size="small" sx={{ textTransform: 'none', p: 0, minWidth: 0 }} aria-expanded={show} onClick={() => setShow(!show)}>
+        {show ? 'Hide the example' : 'Show an example'}
+      </Button>
+      {show && (
+        <Box sx={{ mt: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" component="p">
+            <code>kind</code> is one of <code>valid</code>, <code>duplicate</code> (with <code>duplicate_of</code>),
+            {' '}<code>fp_wrong</code>, <code>fp_context</code> or <code>by_design</code>; only the last two take <code>guidance</code>
+            {' '}(<code>scope</code>: <code>all</code>, <code>asvs</code> or <code>glasswing</code>). <code>finding</code> is the report&apos;s id;
+            {' '}<code>title</code> is its title there. Leave out what isn&apos;t decided. <a href={DOCS_URL} target="_blank" rel="noreferrer">Full reference</a>
+          </Typography>
+          <Box component="pre" aria-label="Example decisions file"
+            sx={{ m: 0, mt: 0.5, p: 1, bgcolor: '#f4f4f5', borderRadius: 1, fontSize: 11, maxHeight: 260, overflow: 'auto' }}>
+            {IMPORT_EXAMPLE}
+          </Box>
+          <Button size="small" sx={{ textTransform: 'none', mt: 0.5 }} onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(IMPORT_EXAMPLE);
+              setCopied(true);
+            } catch {
+              setCopied(false);
+            }
+          }}>
+            {copied ? 'Copied' : 'Copy'}
+          </Button>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 function ImportDecisions({ domain, run, onDone }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
@@ -95,6 +152,7 @@ function ImportDecisions({ domain, run, onDone }) {
         {' '}<code>filed_as</code> and <code>guidance</code>. Give each a <code>title</code> too if the run recorded no report ids.
         Preview first; recording makes them your decisions, noting who triaged.
       </Typography>
+      <ImportExample />
       <Button size="small" component="label" sx={{ textTransform: 'none' }}>
         Choose file
         <input hidden type="file" accept=".json,application/json" aria-label="Decisions file"
