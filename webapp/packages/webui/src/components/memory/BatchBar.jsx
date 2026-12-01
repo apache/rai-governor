@@ -11,15 +11,17 @@ import {
   Radio,
   RadioGroup,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import memoryService from '../../services/memoryService';
 
+// The same meanings as the Review tab's choices (memoryFormat.choicesFor).
 const ACTIONS = [
-  { action: 'curate', label: 'Curate' },
-  { action: 'verify', label: 'Verify' },
-  { action: 'keep', label: 'Keep raw' },
-  { action: 'demote', label: 'Demote' },
+  { action: 'curate', label: 'Curate', help: 'Raw to curated: read and summarised; fit to cite.' },
+  { action: 'verify', label: 'Verify', help: 'To verified: checked against the source; safe to act on.' },
+  { action: 'keep', label: 'Keep raw', help: 'Trust unchanged; out of the review queue until the next review date.' },
+  { action: 'demote', label: 'Demote', help: 'Wrong or no longer true: out of search and Ask, kept in history.' },
 ];
 
 export function BatchResult({ result, onUndone }) {
@@ -105,8 +107,10 @@ export default function BatchBar({ ids, why, setWhy, onDone, onClear }) {
       <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 92 }}>{ids.length} selected</Typography>
       <RadioGroup row value={action} onChange={(e) => setAction(e.target.value)} aria-label="Decision">
         {ACTIONS.map((a) => (
-          <FormControlLabel key={a.action} value={a.action} control={<Radio size="small" />} label={a.label}
-            sx={{ mr: 1, '& .MuiFormControlLabel-label': { fontSize: 14, fontWeight: action === a.action ? 600 : 400 } }} />
+          <Tooltip key={a.action} title={a.help} describeChild>
+            <FormControlLabel value={a.action} control={<Radio size="small" />} label={a.label}
+              sx={{ mr: 1, '& .MuiFormControlLabel-label': { fontSize: 14, fontWeight: action === a.action ? 600 : 400 } }} />
+          </Tooltip>
         ))}
       </RadioGroup>
       <TextField

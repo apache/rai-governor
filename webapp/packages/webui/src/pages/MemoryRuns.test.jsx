@@ -92,6 +92,14 @@ describe('Memory, one run', () => {
     expect(screen.getByRole('button', { name: 'Keep raw 1 entry' })).toBeEnabled();
   });
 
+  it('says what each batch decision does', async () => {
+    page(`/memories/tooling?run=${RUN}`);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select: finding-1' }));
+    fireEvent.mouseOver(screen.getByText('Keep raw'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'Trust unchanged; out of the review queue until the next review date.');
+  });
+
   it('readers see no checkboxes or batch bar', async () => {
     memoryService.domains.mockResolvedValue({
       domains: [{ domain: 'tooling', kind: 'project', canWrite: false, canReview: false, entries: 4, raw: 4, due: 0, review: 4 }],
