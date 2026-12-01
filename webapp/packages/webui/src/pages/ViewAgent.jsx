@@ -1058,14 +1058,14 @@ const ViewAgent = () => {
                     Define the JSON structure for your agent's input and output.
                 </Typography>
                 <Grid container spacing={3}>
-                    <Grid item xs={12} md={6}>
+                    <Grid size={{ xs: 12, md: 6 }}>
                         <SchemaEditor
                             title="Input Schema"
                             schema={agent.inputSchema || {}}
                             setSchema={handleInputSchemaChange}
                         />
                     </Grid>
-                    <Grid item xs={12} md={6}>
+                    <Grid size={{ xs: 12, md: 6 }}>
                         <SchemaEditor
                             title="Output Schema"
                             schema={agent.outputSchema || {}}

@@ -176,7 +176,7 @@ const AdminPanel = () => {
           {users.map((user) => {
             const edit = edits[user._id] || {};
             return (
-              <Grid item xs={12} md={6} key={user._id}>
+              <Grid size={{ xs: 12, md: 6 }} key={user._id}>
                 <Card variant="outlined">
                   <CardContent>
                     <Stack spacing={2}>
