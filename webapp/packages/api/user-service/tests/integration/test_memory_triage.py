@@ -423,3 +423,50 @@ async def test_a_digest_draft_lists_what_each_rule_cites(c):
     s1 = view["sources"][f1]
     assert s1["title"] == "A" and s1["disposition"] == "fp_wrong" and s1["why"] == "disputed"
     assert view["sources"][f2]["disposition"] is None and "evidence" not in s1
+
+
+@pytest.mark.asyncio
+async def test_triage_lists_page_and_count_across_runs_and_repos(c):
+    """Triage works on the whole domain, not only one run: each list is
+    paged, oldest first, with every list's count and the repos there are."""
+    from services.memory.service import bind_run
+    bind_run("run-a")
+    a = [await _finding(c, f"A{i}") for i in range(5)]
+    await c.mem.annotate(a[1], {"suggested": {"kind": "fp_wrong"}})
+    await c.mem.annotate(a[2], {"patch": {"status": "unlocated"}})
+    bind_run("run-b")
+    b = await _finding(c, "B0", repo="apache/other")
+    p = await c.mem.write(summary="Proposal", body="x", origin=f"proposal:guidance:{REPO}", model="m")
+    profile = await c.mem.write(summary="Profile", body="x", origin=f"asvs:profile:{REPO}", model="m")
+    bind_run(None)
+    _as(PMC)
+    c.post(f"/memory/entries/{a[0]}/disposition", json={"kind": "valid"})
+
+    def page(**params):
+        return c.get("/memory/tooling/triage", params=params).json()
+
+    out = page()
+    assert out["counts"] == {"needs": 5, "suggested": 1, "proposals": 1, "decided": 1, "unlocated": 1}
+    assert out["repos"] == ["apache/other", REPO]
+    assert [h["id"] for h in out["hits"]] == a[1:] + [b] and out["total"] == 5
+    assert profile not in [h["id"] for h in out["hits"]]
+
+    first, second = page(limit=2), page(limit=2, offset=2)
+    assert [h["id"] for h in first["hits"] + second["hits"]] == a[1:]
+    assert first["total"] == 5 and first["counts"]["needs"] == 5
+
+    assert [h["id"] for h in page(view="suggested")["hits"]] == [a[1]]
+    assert [h["id"] for h in page(view="unlocated")["hits"]] == [a[2]]
+    assert [h["id"] for h in page(view="decided")["hits"]] == [a[0]]
+    assert [h["id"] for h in page(view="proposals")["hits"]] == [p]
+
+    other = page(repo="apache/other")
+    assert [h["id"] for h in other["hits"]] == [b] and other["counts"]["needs"] == 1
+    assert other["repos"] == ["apache/other", REPO]   # every repo, for the picker
+
+    run_b = page(run="run-b")
+    assert [h["id"] for h in run_b["hits"]] == [b] and run_b["counts"]["proposals"] == 1
+
+    counts = {d["domain"]: d for d in c.get("/memory/domains").json()["domains"]}["tooling"]
+    assert counts["triage"] == 5
+    assert c.get("/memory/tooling/triage", params={"view": "bogus"}).status_code == 422

@@ -206,6 +206,12 @@ class MemoryService:
         )
         return {"hits": [{**_summary(r), "domain": r.get("domain")} for r in rows], "total": total}
 
+    async def triage_page(self, domain: str, view: str = "needs", run: Optional[str] = None,
+                          repo: Optional[str] = None, offset: int = 0, limit: int = 50) -> Dict[str, Any]:
+        """One page of a Triage list as summaries, with every list's count."""
+        out = await asyncio.to_thread(self.index.triage_page, domain, view, run, repo, offset, limit)
+        return {"hits": [{**_summary(r), "domain": r.get("domain")} for r in out.pop("rows")], **out}
+
     async def domains(self) -> List[str]:
         return await asyncio.to_thread(self.index.domains)
 

@@ -129,7 +129,7 @@ def test_domains_counts_and_who_you_are(client):
     out = _as(client, "bob").get("/memory/domains").json()
     assert out["domains"] == [
         {"domain": "dom-scan", "kind": "shared", "canWrite": True, "canReview": True,
-         "entries": 3, "raw": 2, "due": 1, "review": 2}]
+         "entries": 3, "raw": 2, "due": 1, "review": 2, "triage": 0}]
     assert out["you"] == {"author": "human:gofannon:bob", "canWrite": True, "canReview": True}
     carol = _as(client, "carol").get("/memory/domains").json()
     assert carol["domains"] == [] and carol["you"]["canReview"] is False

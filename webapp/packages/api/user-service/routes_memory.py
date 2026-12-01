@@ -260,6 +260,26 @@ async def search(
     return {"domain": domain, "query": q, "offset": offset, **page}
 
 
+@router.get("/{domain}/triage", dependencies=[per_user("memory_search", get_current_user)])
+async def triage_list(
+    domain: str,
+    view: str = Query("needs", pattern="^(needs|suggested|proposals|decided|unlocated)$"),
+    run: Optional[str] = Query(None, max_length=64),
+    repo: Optional[str] = Query(None, max_length=200, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    """One page of a Triage list (needs a decision, has a suggestion,
+    proposals, decided, files not found), oldest first, with every list's
+    count and the repos there are. run: that run's; none, the domain's.
+    repo: one repo's."""
+    service = get_memory_service(db)
+    out = await service.triage_page(_domain(domain, user), view, run, repo, offset, limit)
+    return {"domain": domain, "view": view, "offset": offset, **out}
+
+
 def run_summary(run_id: str, user: dict, admin_sees_all: bool = False) -> Dict[str, Any]:
     """What the caller may know about the run that wrote some entries: the
     run's summary if they can see the run, else its id alone. Reading a

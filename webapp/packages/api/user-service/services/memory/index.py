@@ -47,6 +47,35 @@ def is_triaged(row: Dict[str, Any]) -> bool:
     return bool(_TRIAGED_RE.match(row.get("origin") or ""))
 
 
+_TRIAGED_REPO_RE = re.compile(r"^(?:(?:asvs|glasswing):finding:|proposal:guidance:)([^/]+/[^/@]+)")
+
+# Triage's lists. needs: findings not decided (suggested ones too);
+# suggested: those a scan suggested a decision for; unlocated: undecided
+# ones whose patch step couldn't find the files.
+TRIAGE_VIEWS = ("needs", "suggested", "proposals", "decided", "unlocated")
+
+
+def triage_repo(row: Dict[str, Any]) -> Optional[str]:
+    """owner/repo from a finding's or a proposal's origin."""
+    m = _TRIAGED_REPO_RE.match(row.get("origin") or "")
+    return m.group(1) if m else None
+
+
+def triage_category(row: Dict[str, Any]) -> Optional[str]:
+    """needs, suggested, proposals, decided or closed (set aside without a
+    decision, or a proposal answered); None if Triage doesn't list it."""
+    origin = row.get("origin") or ""
+    if origin.startswith("proposal:guidance:"):
+        return "closed" if row.get("status") else "proposals"
+    if not is_triaged(row):
+        return None
+    if row.get("disposition"):
+        return "decided"
+    if row.get("status"):
+        return "closed"
+    return "suggested" if ((row.get("evidence") or {}).get("suggested") or {}).get("kind") else "needs"
+
+
 def _origin_in(origin: str, wants) -> bool:
     """An exact origin, or a prefix ending in ``*`` ("touchstone:*")."""
     return any(origin.startswith(w[:-1]) if w.endswith("*") else origin == w for w in wants)
@@ -243,6 +272,42 @@ class MemoryIndex:
         page = hits[start:start + max(1, min(limit, MAX_HITS))]
         return [row for _, _, row in page], len(hits)
 
+    def triage_page(
+        self,
+        domain: str,
+        view: str = "needs",
+        run: Optional[str] = None,
+        repo: Optional[str] = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """One page of one of Triage's lists, oldest first, with every list's
+        count and the repos there are. ``run``: what that run wrote or found
+        again; none, the whole domain. ``repo``: one repo's (counts too)."""
+        if view not in TRIAGE_VIEWS:
+            raise ValueError(f"no triage list {view!r}")
+        rows = self.db.find(INDEX_DB, {"domain": domain}, limit=None)
+        if run is not None:
+            rows = [r for r in rows if in_run(r, run)]
+        listed = [(r, c) for r in rows for c in [triage_category(r)] if c]
+        repos = sorted({x for x in (triage_repo(r) for r, _ in listed) if x})
+        if repo:
+            listed = [(r, c) for r, c in listed if triage_repo(r) == repo]
+        lists: Dict[str, List[Dict[str, Any]]] = {v: [] for v in TRIAGE_VIEWS}
+        for r, c in listed:
+            if c in ("needs", "suggested"):
+                lists["needs"].append(r)
+                if c == "suggested":
+                    lists["suggested"].append(r)
+                if ((r.get("evidence") or {}).get("patch") or {}).get("status") == "unlocated":
+                    lists["unlocated"].append(r)
+            elif c in ("proposals", "decided"):
+                lists[c].append(r)
+        chosen = sorted(lists[view], key=lambda r: r.get("created") or "")
+        start = max(0, offset)
+        return {"rows": chosen[start:start + max(1, min(limit, MAX_HITS))], "total": len(chosen),
+                "counts": {v: len(xs) for v, xs in lists.items()}, "repos": repos}
+
     def domains(self) -> List[str]:
         """Every domain that has an entry. list_all, because find() takes
         equality selectors only on some backends."""
@@ -350,17 +415,18 @@ class MemoryIndex:
 
     @staticmethod
     def _count(rows, today: date) -> Dict[str, int]:
-        live = raw = due = queue = 0
+        live = raw = due = queue = triage = 0
         for row in rows:
             if row.get("status") in _INACTIVE or is_eval(row):
                 continue
             live += 1
+            triage += triage_category(row) in ("needs", "suggested")
             is_raw = row.get("trust_tier") == "raw"
             is_due = bool(row.get("review_by")) and row["review_by"] <= today.isoformat()
             raw += is_raw
             due += is_due
             queue += (is_raw or is_due) and not is_triaged(row)
-        return {"entries": live, "raw": raw, "due": due, "review": queue}
+        return {"entries": live, "raw": raw, "due": due, "review": queue, "triage": triage}
 
 
 # Not live: tooling-memory serves none of these (core Entry::is_active).

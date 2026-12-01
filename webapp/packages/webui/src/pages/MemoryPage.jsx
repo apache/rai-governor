@@ -61,8 +61,8 @@ export default function MemoryPage() {
   const { domain: routeDomain } = useParams();
   const [params, setParams] = useSearchParams();
   const run = params.get('run') || null;
-  // Triage is a run's: the findings one scan wrote (scans that remember).
-  const tab = TABS.includes(params.get('tab')) && (params.get('tab') !== 'triage' || run) ? params.get('tab') : 'browse';
+  // Triage: scan findings and proposals, a run's or the whole domain's.
+  const tab = TABS.includes(params.get('tab')) ? params.get('tab') : 'browse';
   const select = params.get('select') || null;
   const [info, setInfo] = useState(null);
   const [error, setError] = useState(null);
@@ -148,7 +148,17 @@ export default function MemoryPage() {
               )}
             />
             )}
-            {run && !all && <Tab value="triage" label="Triage" />}
+            {!all && (
+            <Tab
+              value="triage"
+              label={(
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  Triage
+                  <Chip label={current.triage ?? 0} size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
+                </Box>
+              )}
+            />
+            )}
             <Tab value="runs" label="Runs" />
           </Tabs>
           {run && (tab === 'browse' || tab === 'triage') && (
@@ -165,9 +175,9 @@ export default function MemoryPage() {
               canReview={current.canReview ?? info.you?.canReview} onReviewed={loadDomains}
             />
           )}
-          {tab === 'triage' && run && !all && (
+          {tab === 'triage' && !all && (
             <TriageTab
-              key={`${domain}:${run}`} domain={domain} run={run}
+              key={`${domain}:${run || ''}`} domain={domain} run={run}
               canReview={current.canReview ?? info.you?.canReview} onReviewed={loadDomains}
             />
           )}

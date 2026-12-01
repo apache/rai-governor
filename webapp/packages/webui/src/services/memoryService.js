@@ -151,6 +151,18 @@ const memoryService = {
     return request(`/memory/${enc(domain)}/guidance?${params}`);
   },
 
+  // One page of a Triage list, with every list's count and the repos there are.
+  // view: needs | suggested | proposals | decided | unlocated. run: that run's; none, the domain's.
+  triage(domain, { view, run, repo, offset, limit } = {}) {
+    const params = new URLSearchParams();
+    params.set('view', view || 'needs');
+    if (run) params.set('run', run);
+    if (repo) params.set('repo', repo);
+    params.set('offset', String(offset || 0));
+    params.set('limit', String(limit || 50));
+    return request(`/memory/${enc(domain)}/triage?${params}`);
+  },
+
   digest(domain, repo) {
     return request(`/memory/${enc(domain)}/digest?${new URLSearchParams({ repo })}`);
   },

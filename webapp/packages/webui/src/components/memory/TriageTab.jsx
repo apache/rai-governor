@@ -16,6 +16,7 @@ import {
   Chip,
   CircularProgress,
   FormControlLabel,
+  MenuItem,
   Paper,
   Radio,
   RadioGroup,
@@ -26,8 +27,7 @@ import {
 import memoryService from '../../services/memoryService';
 import { EntryBody } from './memoryBits';
 import {
-  KINDS, WRITES_GUIDANCE, category, isFinding, isProposal, kindLabel, matchText, patchText,
-  repoOf, unlocated,
+  KINDS, WRITES_GUIDANCE, isFinding, kindLabel, matchText, patchText, repoOf,
 } from './triageFormat';
 
 const FILTERS = [
@@ -45,13 +45,22 @@ const suggestSx = { height: 20, fontSize: '0.7rem', bgcolor: '#eff6ff', color: '
 const decidedSx = { height: 20, fontSize: '0.7rem', bgcolor: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0' };
 const darkBtn = { bgcolor: '#18181b', textTransform: 'none', '&:hover': { bgcolor: '#27272a' } };
 
-function matchesIn(hits, key) {
-  return hits.filter((h) => {
-    const c = category(h);
-    if (key === 'needs') return c === 'needs' || c === 'suggested';
-    if (key === 'unlocated') return (c === 'needs' || c === 'suggested') && unlocated(h);
-    return c === key;
-  });
+// Findings per page: the server pages each list (GET /memory/{domain}/triage).
+const PAGE = 50;
+
+function Pager({ offset, total, onChange }) {
+  if (total <= PAGE) return null;
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1 }}>
+      <Typography variant="caption" color="text.secondary">
+        {offset + 1}–{Math.min(offset + PAGE, total)} of {total}
+      </Typography>
+      <Button size="small" disabled={offset === 0} sx={{ textTransform: 'none' }}
+        onClick={() => onChange(Math.max(0, offset - PAGE))}>Previous</Button>
+      <Button size="small" disabled={offset + PAGE >= total} sx={{ textTransform: 'none' }}
+        onClick={() => onChange(offset + PAGE)}>Next</Button>
+    </Box>
+  );
 }
 
 function Badges({ hit, run }) {
@@ -534,9 +543,13 @@ export function DigestPanel({ domain, repo, canReview }) {
 
 export default function TriageTab({ domain, run, canReview, onReviewed }) {
   const listRef = useRef(null);
-  const [hits, setHits] = useState(null);
+  const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('needs');
+  // Without a run, Triage covers the whole domain; a repo narrows it, and
+  // brings up that repo's digest.
+  const [repo, setRepo] = useState('');
+  const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState(null);
   const [checked, setChecked] = useState(() => new Set());
   const [result, setResult] = useState(null);
@@ -544,21 +557,26 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const out = await memoryService.search(domain, { run, includeInactive: true, limit: 1000, order: 'oldest' });
-      setHits(out.hits.filter((h) => isFinding(h) || isProposal(h)));
+      const out = await memoryService.triage(domain, { view: filter, run, repo: repo || undefined, offset, limit: PAGE });
+      // The last finding on a later page was decided: step back a page.
+      if (out.hits.length === 0 && offset > 0 && out.total > 0) {
+        setOffset(Math.max(0, Math.floor((out.total - 1) / PAGE) * PAGE));
+        return;
+      }
+      setData(out);
     } catch (e) {
       setError(e.message);
-      setHits([]);
+      setData({ hits: [], total: 0, counts: {}, repos: [] });
     }
-  }, [domain, run]);
+  }, [domain, run, repo, filter, offset]);
   useEffect(() => { load(); }, [load]);
 
-  const shown = useMemo(() => matchesIn(hits || [], filter), [hits, filter]);
+  const shown = useMemo(() => data?.hits || [], [data]);
   useEffect(() => {
     setSelected((cur) => (shown.some((h) => h.id === cur) ? cur : shown[0]?.id || null));
     setChecked((cur) => new Set([...cur].filter((id) => shown.some((h) => h.id === id))));
   }, [shown]);
-  const repos = useMemo(() => [...new Set((hits || []).map(repoOf).filter(Boolean))], [hits]);
+  const pick = (next) => { setFilter(next); setOffset(0); };
 
   const done = async (out) => {
     setResult(out);
@@ -584,31 +602,50 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
     }
   };
 
-  if (hits === null) return <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress size={28} /></Box>;
+  if (data === null) return <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress size={28} /></Box>;
   const current = shown.find((h) => h.id === selected);
   const checkedHits = shown.filter((h) => checked.has(h.id));
-  const counts = Object.fromEntries(FILTERS.map((f) => [f.key, matchesIn(hits, f.key).length]));
+  const counts = data.counts || {};
+  const repos = data.repos || [];
+  const empty = !(counts.needs || counts.proposals || counts.decided);
+  // A run's repos each get their digest; across the domain, the picked one.
+  const digests = repo ? [repo] : (run ? repos : []);
+  const pager = <Pager offset={offset} total={data.total} onChange={(o) => { setOffset(o); setChecked(new Set()); }} />;
 
   return (
     <Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {repos.map((r) => <DigestPanel key={r} domain={domain} repo={r} canReview={canReview} />)}
+      {(repos.length > 1 || (!run && repos.length > 0)) && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.5, flexWrap: 'wrap' }}>
+          <TextField
+            select size="small" label="Repo" value={repo} sx={{ minWidth: 280, bgcolor: '#fff' }}
+            onChange={(e) => { setRepo(e.target.value); setOffset(0); }}
+          >
+            <MenuItem value="">All repos</MenuItem>
+            {repos.map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}
+          </TextField>
+          {!repo && !run && (
+            <Typography variant="caption" color="text.secondary">Pick a repo to see its guidance digest.</Typography>
+          )}
+        </Box>
+      )}
+      {digests.map((r) => <DigestPanel key={r} domain={domain} repo={r} canReview={canReview} />)}
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1.5 }} role="tablist" aria-label="Which findings">
         {FILTERS.filter((f) => f.key !== 'unlocated' || counts.unlocated > 0).map((f) => (
           <Chip
             key={f.key} role="tab" aria-selected={filter === f.key} clickable
-            label={`${f.label} · ${counts[f.key]}`} onClick={() => setFilter(f.key)}
+            label={`${f.label} · ${counts[f.key] || 0}`} onClick={() => pick(f.key)}
             sx={filter === f.key ? { bgcolor: '#18181b', color: '#fff', '&:hover': { bgcolor: '#27272a' } } : { bgcolor: '#fff', border: '1px solid #d4d4d8' }}
           />
         ))}
       </Box>
       {result && <Result key={result.batch} result={result} onUndone={async () => { await load(); onReviewed?.(); }} />}
-      {hits.length === 0 && (
+      {empty && (
         <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
-          This run wrote no findings or proposals here.
+          {run ? 'This run wrote no findings or proposals here.' : 'No scan findings or proposals here yet.'}
         </Typography>
       )}
-      {hits.length > 0 && filter === 'proposals' && (
+      {!empty && filter === 'proposals' && (
         <Stack spacing={1}>
           {shown.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>No proposals waiting.</Typography>}
           {shown.map((h) => (
@@ -618,12 +655,13 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
           <Typography variant="caption" color="text.secondary">
             Accepting writes the guidance as your entry, scoped to the repo. The proposal is kept, linked, so you can see where guidance came from.
           </Typography>
+          {pager}
           {canReview && checked.size > 0 && (
             <ProposalBatchBar ids={[...checked]} onDone={done} onClear={() => setChecked(new Set())} />
           )}
         </Stack>
       )}
-      {hits.length > 0 && filter !== 'proposals' && (
+      {!empty && filter !== 'proposals' && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '5fr 7fr' }, gap: 2, alignItems: 'start' }}>
           <Stack spacing={1} ref={listRef} tabIndex={0} onKeyDown={onKeyDown} aria-label="Findings" sx={{ outline: 'none' }}>
             {canReview && filter !== 'decided' && (
@@ -641,6 +679,7 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
                 onCheck={canReview && filter !== 'decided' ? (on) => toggle(h.id, on) : undefined}
               />
             ))}
+            {pager}
           </Stack>
           <Box>
             {checkedHits.length > 1 ? (

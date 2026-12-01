@@ -5,6 +5,7 @@ import { Route, Routes } from 'react-router-dom';
 import { renderWithRouter } from '../test/testUtils';
 import MemoryPage from './MemoryPage';
 import memoryService from '../services/memoryService';
+import { category, unlocated } from '../components/memory/triageFormat';
 
 vi.mock('../services/memoryService', () => ({
   default: {
@@ -22,6 +23,7 @@ vi.mock('../services/memoryService', () => ({
     digest: vi.fn(),
     acceptDigest: vi.fn(),
     reopen: vi.fn(),
+    triage: vi.fn(),
   },
 }));
 
@@ -55,6 +57,27 @@ const PROP = {
   trust_tier: 'raw', author: 'agent:asvs_match (model: q)', run: RUN, origin: `proposal:guidance:${REPO}`,
 };
 
+// What GET /memory/{domain}/triage returns for these entries: one page of
+// a list, every list's count, and the repos.
+let ALL = [];
+const fakeTriage = (domain, { view = 'needs', repo, offset = 0, limit = 50 } = {}) => {
+  const lists = { needs: [], suggested: [], proposals: [], decided: [], unlocated: [] };
+  ALL.filter((h) => !repo || h.origin.endsWith(repo)).forEach((h) => {
+    const c = category(h);
+    if (c === 'needs' || c === 'suggested') {
+      lists.needs.push(h);
+      if (c === 'suggested') lists.suggested.push(h);
+      if (unlocated(h)) lists.unlocated.push(h);
+    } else if (c === 'proposals' || c === 'decided') lists[c].push(h);
+  });
+  const chosen = lists[view];
+  return Promise.resolve({
+    hits: chosen.slice(offset, offset + limit), total: chosen.length,
+    counts: Object.fromEntries(Object.entries(lists).map(([k, v]) => [k, v.length])),
+    repos: [...new Set(ALL.map((h) => h.origin.split(':').pop()))].sort(),
+  });
+};
+
 const page = (route) => renderWithRouter(
   <Routes><Route path="/memories/:domain" element={<MemoryPage />} /></Routes>,
   { route },
@@ -68,17 +91,40 @@ describe('Triage', () => {
       domains: [{ domain: 'tooling', kind: 'project', canWrite: true, canReview: true, entries: 5, raw: 5, due: 0, review: 5 }],
       you: { author: 'human:asf:akm', canWrite: true, canReview: true },
     });
-    memoryService.search.mockResolvedValue({ hits: [F35, F10, F01, DONE, PROP] });
+    ALL = [F35, F10, F01, DONE, PROP];
+    memoryService.triage.mockImplementation(fakeTriage);
     memoryService.get.mockImplementation((id) => Promise.resolve({ frontmatter: { id }, body: `body of ${id}` }));
     memoryService.forRun.mockResolvedValue({ run: { runId: RUN, visible: true, agentName: 'asvs_orchestrate', status: 'success' }, domains: [] });
     memoryService.digest.mockResolvedValue({ repo: REPO, current: null, draft: null, diff: null, pending: 3 });
     memoryService.history.mockResolvedValue({ versions: [], reviews: [] });
   });
 
-  it('is a tab only when the page is filtered to a run', async () => {
+  it('is a tab without a run too, over the whole domain, with a repo to pick', async () => {
     page('/memories/tooling?tab=triage');
-    expect(await screen.findByRole('tab', { name: 'Browse' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByRole('tab', { name: 'Triage' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: /^Triage/ })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Needs a decision · 3' })).toBeInTheDocument();
+    expect(memoryService.triage).toHaveBeenCalledWith('tooling', expect.objectContaining({ view: 'needs', run: null }));
+    expect(screen.getByText('Pick a repo to see its guidance digest.')).toBeInTheDocument();
+    expect(memoryService.digest).not.toHaveBeenCalled();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Repo' }));
+    fireEvent.click(await screen.findByRole('option', { name: REPO }));
+    await waitFor(() => expect(memoryService.triage).toHaveBeenLastCalledWith('tooling', expect.objectContaining({ repo: REPO, offset: 0 })));
+    await waitFor(() => expect(memoryService.digest).toHaveBeenCalledWith('tooling', REPO));
+  });
+
+  it('pages a long list', async () => {
+    ALL = Array.from({ length: 120 }, (_, i) => finding(`mem-t-${1000 + i}`, `Finding ${i}`, { finding: { global_id: `FINDING-${i}` } }));
+    page('/memories/tooling?tab=triage');
+    expect(await screen.findByText('1–50 of 120')).toBeInTheDocument();
+    const list = () => screen.getByRole('generic', { name: 'Findings' });
+    expect(within(list()).getByText('Finding 0')).toBeInTheDocument();
+    expect(within(list()).queryByText('Finding 50')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('51–100 of 120')).toBeInTheDocument();
+    expect(within(list()).getByText('Finding 50')).toBeInTheDocument();
+    expect(within(list()).queryByText('Finding 0')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('1–50 of 120')).toBeInTheDocument();
   });
 
   it('counts the findings by what they need and shows the pipeline\'s evidence', async () => {
@@ -88,7 +134,7 @@ describe('Triage', () => {
     expect(screen.getByRole('tab', { name: 'Proposals · 1' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Decided · 1' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Files not found · 1' })).toBeInTheDocument();
-    await waitFor(() => expect(memoryService.search).toHaveBeenCalledWith('tooling', expect.objectContaining({ run: RUN, includeInactive: true })));
+    await waitFor(() => expect(memoryService.triage).toHaveBeenCalledWith('tooling', expect.objectContaining({ run: RUN, view: 'needs' })));
     const list = screen.getByRole('generic', { name: 'Findings' });
     expect(within(list).getByText('#1683 closed, fixed')).toBeInTheDocument();
     expect(within(list).getByText('Patch: disputed')).toBeInTheDocument();
@@ -165,7 +211,7 @@ describe('Triage', () => {
     const OLD = finding('mem-t-020', 'Session not rotated', { finding: { global_id: 'FINDING-020', severity: 'Low' } },
       { run: 'earlier-run', seen_in_runs: [RUN], status: 'demoted', disposition: 'fp_wrong',
         decision: { kind: 'fp_wrong', why: '', by: 'human:asf:akm' } });
-    memoryService.search.mockResolvedValue({ hits: [F35, OLD] });
+    ALL = [F35, OLD];
     memoryService.forRun.mockResolvedValue({
       run: { runId: RUN, visible: true, agentName: 'asvs_orchestrate', status: 'success' },
       domains: [{ domain: 'tooling', entries: 1, seen: 1 }],
@@ -190,10 +236,10 @@ describe('Triage', () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
     fireEvent.click(await screen.findByRole('tab', { name: 'Decided · 1' }));
     await screen.findByText(/Decided: duplicate/, { selector: 'b' });
-    const calls = memoryService.search.mock.calls.length;
+    const calls = memoryService.triage.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
     await waitFor(() => expect(memoryService.reopen).toHaveBeenCalledWith('mem-t-006'));
-    await waitFor(() => expect(memoryService.search.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(memoryService.triage.mock.calls.length).toBeGreaterThan(calls));
   });
 
   it('proposals are accepted as the person\'s guidance, or rejected with a reason', async () => {
