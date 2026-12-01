@@ -21,6 +21,7 @@ vi.mock('../services/memoryService', () => ({
     rejectProposals: vi.fn(),
     digest: vi.fn(),
     acceptDigest: vi.fn(),
+    reopen: vi.fn(),
   },
 }));
 
@@ -182,6 +183,17 @@ describe('Triage', () => {
     expect(await screen.findByText(/Decided: duplicate/, { selector: 'b' })).toBeInTheDocument();
     expect(screen.getByText(/duplicate of FINDING-005/)).toBeInTheDocument();
     expect(screen.queryByRole('form')).not.toBeInTheDocument();
+  });
+
+  it('a decided finding can be reopened, however old the decision', async () => {
+    memoryService.reopen.mockResolvedValue({ reopened: 'mem-t-006', batch: 'r-1' });
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Decided · 1' }));
+    await screen.findByText(/Decided: duplicate/, { selector: 'b' });
+    const calls = memoryService.search.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(memoryService.reopen).toHaveBeenCalledWith('mem-t-006'));
+    await waitFor(() => expect(memoryService.search.mock.calls.length).toBeGreaterThan(calls));
   });
 
   it('proposals are accepted as the person\'s guidance, or rejected with a reason', async () => {

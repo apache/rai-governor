@@ -180,6 +180,41 @@ class Triage:
             raise OwnEntry("You wrote this entry; someone else has to decide on it")
         return entry
 
+    async def reopen(self, entry_id: str, reviewer: str, why: str = "",
+                     may_read=None, may_review=None) -> Dict[str, Any]:
+        """Take one finding's decision back so it can be decided again,
+        however long ago it was made. Batch undo can't: it puts the whole
+        entry back, and refuses once a later scan has changed it.
+
+        Status and trust go back to what they were before the decision;
+        what came since (evidence, later scans) stays. Guidance written with
+        the decision stays too, since other findings may share it: it is
+        returned so the caller can review it."""
+        entry = await self.s.get(entry_id)
+        if may_read is not None and not may_read(entry.front.domain):
+            raise NotFound(entry_id)
+        if may_review is not None and not may_review(entry.front.domain):
+            raise Refused(f"You can read {entry.front.domain} but not decide on it")
+        if entry.front.author == reviewer:
+            raise OwnEntry("You wrote this entry; someone else has to decide on it")
+        row = await asyncio.to_thread(self.s.index.get, entry_id) or {}
+        decision = row.get("decision")
+        if not decision:
+            raise Refused(f"{entry_id} has no decision to reopen")
+        records = await asyncio.to_thread(self.s.index.db.find, REVIEWS_DB, {"entry": entry_id}, None, None)
+        made = [r for r in records if r.get("disposition") and r.get("action") not in ("undo", "withdraw", "reopen")]
+        before = (max(made, key=lambda r: r.get("at") or "").get("before") or {}) if made else {}
+        before_text, before_front = entry.render(), entry.front.to_dict()
+        entry.front.status = Status(before["status"]) if before.get("status") else None
+        if before.get("trust_tier"):
+            entry.front.trust_tier = TrustTier(before["trust_tier"])
+        batch = _batch_id("r")
+        await self.s._record(entry, "reopen", reviewer, why or "decision reopened in triage",
+                             before_front, before_text, batch, {"reopens": decision.get("batch")},
+                             clear=("disposition", "decision"))
+        return {"reopened": entry_id, "batch": batch, "decision": decision,
+                "guidance_id": decision.get("guidance_id")}
+
     async def dispose(
         self,
         ids: List[str],

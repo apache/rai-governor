@@ -40,6 +40,13 @@ describe('memoryService', () => {
     expect(JSON.parse(globalThis.fetch.mock.calls[1][1].body)).toEqual({ ids: ['a', 'b'], kind: 'fp_wrong', why: '' });
   });
 
+  it('reopens one decision', async () => {
+    globalThis.fetch.mockResolvedValue(ok({}));
+    await memoryService.reopen('mem-scan-abc12345');
+    expect(globalThis.fetch.mock.calls[0][0]).toMatch(/\/memory\/entries\/mem-scan-abc12345\/reopen$/);
+    expect(JSON.parse(globalThis.fetch.mock.calls[0][1].body)).toEqual({ why: '' });
+  });
+
   it('surfaces the reason and status of a refusal', async () => {
     globalThis.fetch.mockResolvedValue(fail(403, 'You wrote this entry; someone else has to review it'));
     const err = await memoryService.review('mem-scan-abc12345', { action: 'keep' }).catch((e) => e);

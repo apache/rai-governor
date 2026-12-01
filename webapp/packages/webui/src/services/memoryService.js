@@ -155,6 +155,11 @@ const memoryService = {
     return request(`/memory/${enc(domain)}/digest?${new URLSearchParams({ repo })}`);
   },
 
+  // Take back one finding's decision, however old: it goes back to triage.
+  reopen(id, why) {
+    return request(`/memory/entries/${enc(id)}/reopen`, { method: 'POST', body: JSON.stringify({ why: why || '' }) });
+  },
+
   acceptDigest(id, why) {
     return request(`/memory/digests/${enc(id)}/accept`, { method: 'POST', body: JSON.stringify({ why: why || '' }) });
   },

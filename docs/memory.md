@@ -42,6 +42,7 @@ A domain you can't read answers 404, as one that doesn't exist does. A `dom-` na
 - **Browse** searches titles and summaries. Filter by type or trust, show only entries due for review, or include demoted and superseded ones. **Touchstone verdicts** shows those alone (see below). Pick an entry to read it beside the list.
 - **Ask** answers a question from the domain's entries. A model writes a short brief that cites the entries it used; the entries are listed alongside. If any of them is unreviewed, it says so. If nothing matches, no model is called.
 - **Review** lists raw entries and entries past their review date, oldest first. The count on the tab is how many are waiting.
+- **Triage** (Memory filtered to a scan run) is where findings get a decision. **Reopen** on a decided finding takes its decision back, however old, and the finding goes back to be decided again. What later scans added to it stays. Guidance written with the decision stays too, since other findings may share it: demote it from its own page if it was only about this one.
 
 Each entry has its own page (`/memories/entries/<id>`) with its provenance, its review history, and the earlier versions it replaced.
 

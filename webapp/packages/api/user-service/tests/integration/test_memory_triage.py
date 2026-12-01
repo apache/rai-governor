@@ -357,3 +357,48 @@ async def test_a_held_out_decision_writes_no_guidance(c):
                json={"kind": "by_design", "holdout": True, "guidance": {"text": "Declined."}})
     assert r.status_code == 400 and "held-out" in r.json()["detail"]
     assert not _row(c, a).get("disposition")
+
+
+@pytest.mark.asyncio
+async def test_reopen_takes_back_one_old_decision_after_later_scans(c):
+    """Batch undo refuses once a later scan has touched the finding; reopen
+    still works, keeps what the scan added, and leaves shared guidance."""
+    f1, f2 = await _finding(c, "A"), await _finding(c, "B")
+    _as(PMC)
+    out = c.post("/memory/dispositions/batch", json={
+        "ids": [f1, f2], "kind": "fp_context", "why": "disputed",
+        "guidance": {"text": "Don't report double-encoding."}}).json()
+    gid = out["guidance"][0]
+    assert _fm(c, f1)["status"] == "demoted"
+    await c.mem.annotate(f1, {"matches": [{"kind": "issue", "number": 7, "state": "open"}]})
+
+    r = c.post(f"/memory/entries/{f1}/reopen", json={"why": "nobody checked this"})
+    assert r.status_code == 200, r.text
+    assert r.json()["guidance_id"] == gid and r.json()["decision"]["kind"] == "fp_context"
+    fm = _fm(c, f1)
+    assert fm.get("status") is None and fm["trust_tier"] == "raw"
+    row = _row(c, f1)
+    assert not row.get("decision") and not row.get("disposition")
+    assert _fm(c, f2)["status"] == "demoted" and _row(c, f2)["decision"]["kind"] == "fp_context"
+    assert _fm(c, gid).get("status") is None
+    hits = c.get("/memory/tooling/search", params={"disposition": "none"}).json()["hits"]
+    assert f1 in [h["id"] for h in hits]
+    assert c.get(f"/memory/entries/{f1}/history").json()["reviews"][-1]["action"] == "reopen"
+    assert c.post(f"/memory/reviews/batch/{r.json()['batch']}/undo").status_code == 404
+
+    # Decided again, as anything.
+    again = c.post(f"/memory/entries/{f1}/disposition", json={"kind": "valid", "why": "real"})
+    assert again.status_code == 200 and _row(c, f1)["decision"]["kind"] == "valid"
+
+
+@pytest.mark.asyncio
+async def test_reopen_needs_a_decision_and_a_reviewer(c):
+    f = await _finding(c)
+    _as(PMC)
+    assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 409
+    c.post(f"/memory/entries/{f}/disposition", json={"kind": "fp_wrong"})
+    _as(COMMITTER)
+    assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 409
+    _as(OTHER_PMC)
+    assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 404
+    assert _row(c, f)["decision"]["kind"] == "fp_wrong"

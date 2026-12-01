@@ -416,7 +416,9 @@ class MemoryService:
         records = await asyncio.to_thread(self.index.db.find, REVIEWS_DB, {"batch": batch}, None, None)
         # An undo isn't undone, and nor is guidance withdrawn because no
         # finding took its disposition.
-        records = [r for r in records if r.get("action") not in ("undo", "withdraw")]
+        # A reopen isn't either: putting the status back without the
+        # decision would leave a dismissed finding with no decision.
+        records = [r for r in records if r.get("action") not in ("undo", "withdraw", "reopen")]
         # Records in domains the caller can't review don't exist for them:
         # not undone, not listed, and a batch with none left is missing.
         if may_review is not None:

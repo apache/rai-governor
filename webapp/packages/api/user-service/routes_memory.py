@@ -517,6 +517,31 @@ async def dispose_entry(
     return _single(await _dispose(db, user, [entry_id], body))
 
 
+class ReopenBody(BaseModel):
+    why: str = Field("", max_length=2000)
+
+
+@router.post("/entries/{entry_id}/reopen", dependencies=_write_limit)
+async def reopen_entry(
+    entry_id: str,
+    body: ReopenBody,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    """Take back one finding's decision, however old, so it goes back to
+    triage. Guidance written with it stays; its id is returned."""
+    may_read, may_review = _gates(user)
+    try:
+        return await _triage(db).reopen(entry_id, human_author(user["uid"]), body.why,
+                                        may_read=may_read, may_review=may_review)
+    except NotFound:
+        raise HTTPException(status_code=404, detail="No such entry")
+    except OwnEntry as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except Refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
 @router.post("/dispositions/batch", dependencies=_write_limit)
 async def dispose_batch(
     body: BatchDispositionBody,

@@ -247,6 +247,34 @@ function Result({ result, onUndone }) {
   );
 }
 
+// Takes one decision back, however old; the finding goes back to triage.
+// Guidance written with the decision stays: other findings may share it.
+export function ReopenButton({ id, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  return (
+    <>
+      <Button size="small" disabled={busy} sx={{ textTransform: 'none', ml: 1, py: 0 }}
+        title="Take the decision back; the finding goes back to triage. Guidance written with it stays."
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await memoryService.reopen(id);
+            setBusy(false);
+            onDone?.();
+          } catch (e) {
+            setError(e.message);
+            setBusy(false);
+          }
+        }}>
+        Reopen
+      </Button>
+      {error && <Typography component="span" variant="caption" color="error"> {error}</Typography>}
+    </>
+  );
+}
+
 function FindingDetail({ hit, canReview, onDone }) {
   const [entry, setEntry] = useState(null);
   useEffect(() => {
@@ -294,6 +322,7 @@ function FindingDetail({ hit, canReview, onDone }) {
           {d.filed_as && <> · filed as {d.filed_as}</>}
           {d.guidance_id && <> · guidance <RouterLink to={`/memories/entries/${encodeURIComponent(d.guidance_id)}`}>{d.guidance_id}</RouterLink></>}
           {d.holdout && <> · <b>held out from scans</b></>}
+          {canReview && <ReopenButton id={hit.id} onDone={() => onDone(null)} />}
         </Alert>
       ) : canReview && !hit.status ? (
         <DispositionForm key={hit.id} hits={[hit]} suggestion={ev.suggested} onDone={onDone} />
