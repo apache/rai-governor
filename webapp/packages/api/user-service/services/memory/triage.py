@@ -233,6 +233,9 @@ class Triage:
                                   "check the run id")
 
         out, taken = [], {}
+        # The same guidance on several lines (one fact behind several
+        # findings) is written once, with the first of them.
+        guidance_lines: Dict[tuple, int] = {}
         for i, line in enumerate(lines):
             ref = line.get("finding") or line.get("entry")
             res: Dict[str, Any] = {"line": i + 1, "finding": ref, "kind": line.get("kind")}
@@ -257,8 +260,18 @@ class Triage:
                 out.append({**res, "status": "refused",
                             "detail": f"already decided as {have}; reopen it in Triage first"})
                 continue
+            g = line.get("guidance") or None
+            same_as = None
+            if g and (g.get("text") or "").strip():
+                key = (" ".join(g["text"].split()), g.get("scope") or "all", bool(g.get("always")))
+                same_as = guidance_lines.get(key)
+                if same_as is None:
+                    guidance_lines[key] = i + 1
+                else:
+                    g = None
+            once = {"detail": f"guidance as on line {same_as}, written once"} if same_as else {}
             if not apply:
-                out.append({**res, "status": "ready"})
+                out.append({**res, "status": "ready", **once})
                 continue
             why = (line.get("why") or "").strip()
             if decided_by:
@@ -267,13 +280,13 @@ class Triage:
                 done = await self.dispose(
                     [row["id"]], Kind(line["kind"]), reviewer, why,
                     duplicate_of=line.get("duplicate_of"), filed_as=line.get("filed_as"),
-                    guidance=line.get("guidance"), may_read=may_read, may_review=may_review,
+                    guidance=g, may_read=may_read, may_review=may_review,
                     holdout=bool(line.get("holdout")))
             except Refused as exc:
                 out.append({**res, "status": "refused", "detail": str(exc)})
                 continue
             if done.get("applied"):
-                out.append({**res, "status": "recorded", "batch": done["batch"]})
+                out.append({**res, "status": "recorded", "batch": done["batch"], **once})
             else:
                 out.append({**res, "status": "refused",
                             "detail": (done.get("skipped") or [{}])[0].get("reason") or "not applied"})

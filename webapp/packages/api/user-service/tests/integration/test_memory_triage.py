@@ -547,3 +547,30 @@ async def test_decisions_import_finds_what_the_run_found_again(c):
     out = c.post("/memory/tooling/dispositions/import", json={"run": "run-new", "file": {
         "dispositions": [{"finding": "FINDING-007", "kind": "by_design"}]}}).json()
     assert out["lines"][0]["status"] == "ready" and out["lines"][0]["entry"] == old
+
+
+@pytest.mark.asyncio
+async def test_an_import_writes_the_same_guidance_once(c):
+    """Several findings explained by one fact carry the same guidance: one
+    guidance entry, not one per line."""
+    from services.memory.service import bind_run
+    bind_run("run-g")
+    fs = []
+    for n in (37, 70, 116):
+        f = await _finding(c, f"LDAP path {n}")
+        await c.mem.annotate(f, {"finding": {"global_id": f"FINDING-{n:03d}"}})
+        fs.append(f)
+    bind_run(None)
+    _as(PMC)
+    g = {"text": "Basic auth  is off in BAT.", "scope": "all"}
+    lines = [{"finding": f"FINDING-{n:03d}", "kind": "fp_context", "why": "unreachable",
+              "guidance": {**g, "text": g["text"].replace("  ", " ") if n == 70 else g["text"]}}
+             for n in (37, 70, 116)]
+    out = c.post("/memory/tooling/dispositions/import",
+                 json={"run": "run-g", "apply": True, "file": {"dispositions": lines}}).json()
+    assert [l.get("detail") for l in out["lines"]] == [
+        None, "guidance as on line 1, written once", "guidance as on line 1, written once"]
+    gids = {_row(c, f)["decision"].get("guidance_id") for f in fs}
+    assert len(gids - {None}) == 1
+    listed = c.get("/memory/tooling/guidance", params={"repo": REPO}).json()
+    assert len(listed["entries"]) == 1
