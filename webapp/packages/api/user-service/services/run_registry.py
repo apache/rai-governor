@@ -29,6 +29,7 @@ Design constraints:
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import time
 import os
@@ -92,6 +93,88 @@ DONE_SENTINEL = object()
 # WORKER_HEARTBEAT_SECONDS. A run still marked "running" whose worker has
 # not written one for WORKER_DEAD_AFTER_SECONDS belongs to a worker that is
 # gone (restart, deploy, crash), so it can never finish and is marked error.
+# CouchDB refuses a document over max_document_size (8 MB by default) with
+# 413. A run doc refused so is cut to this many bytes and saved again: the
+# trace keeps its start and its end, and the result's largest values give
+# way to a note of their size. Status, times and the Touchstone summary are
+# always kept, so a finished run never looks as if it were still running.
+RUN_DOC_FIT_BYTES = int(os.getenv("RUN_DOC_FIT_BYTES", "4000000"))
+# Result values up to this size are kept when the result is cut.
+RESULT_VALUE_KEPT_BYTES = 65536
+
+
+def _too_large(e: Exception) -> bool:
+    """CouchDB's 413: an HTTPException, or couchdb-python's ServerError
+    ((413, ('document_too_large', id)),)."""
+    if getattr(e, "status_code", None) == 413:
+        return True
+    args = getattr(e, "args", ())
+    return bool(args) and isinstance(args[0], tuple) and bool(args[0]) and args[0][0] == 413
+
+
+def _bytes(value: Any) -> int:
+    return len(json.dumps(value, default=str))
+
+
+def _omitted(n: int) -> Dict[str, Any]:
+    return {"omitted": "too large to store with the run", "bytes": n}
+
+
+def _fit_events(events: List[Any], budget: int) -> List[Any]:
+    """The first and latest events that fit in ``budget`` bytes, with a
+    marker where the rest were dropped."""
+    sizes = [_bytes(e) for e in events]
+    if sum(sizes) <= budget:
+        return events
+    head, used = 0, 0
+    while head < len(events) and used + sizes[head] <= budget // 4:
+        used += sizes[head]
+        head += 1
+    tail = len(events)
+    while tail > head and used + sizes[tail - 1] <= budget:
+        tail -= 1
+        used += sizes[tail]
+    dropped = tail - head
+    marker = {"type": "trace_truncated",
+              "message": f"{dropped} events dropped to store the run (it was too large)."}
+    return events[:head] + [marker] + events[tail:]
+
+
+def _fit_result(result: Any, budget: int) -> Any:
+    """The result within ``budget`` bytes: its largest values replaced by a
+    note of their size, or the whole of it when that is not enough."""
+    n = _bytes(result)
+    if n <= budget:
+        return result
+    if not isinstance(result, dict):
+        return _omitted(n)
+    out = dict(result)
+    for key in sorted(out, key=lambda k: _bytes(out[k]), reverse=True):
+        if key == "touchstone":
+            continue
+        size = _bytes(out[key])
+        if size > RESULT_VALUE_KEPT_BYTES:
+            out[key] = _omitted(size)
+        if _bytes(out) <= budget:
+            return out
+    return out if _bytes(out) <= budget else {**_omitted(n), "keys": sorted(result)}
+
+
+def _fit(doc: Dict[str, Any], limit: int) -> Dict[str, Any]:
+    """A run doc cut to about ``limit`` bytes: half for the result, the
+    rest for the trace and ops log."""
+    doc = dict(doc)
+    if "result" in doc:
+        doc["result"] = _fit_result(doc["result"], limit // 2)
+    rest = max(limit - _bytes({k: v for k, v in doc.items() if k not in ("events", "ops_log")}), 0)
+    if isinstance(doc.get("ops_log"), list) and _bytes(doc["ops_log"]) > rest // 4:
+        doc["ops_log"] = _fit_events(doc["ops_log"], rest // 4)
+    if isinstance(doc.get("events"), list):
+        doc["events"] = _fit_events(doc["events"], max(rest - _bytes(doc.get("ops_log") or []), 0))
+    doc["stored_cut"] = True
+    return doc
+
+
 WORKERS_DB = "gofannon_workers"
 WORKER_HEARTBEAT_SECONDS = float(os.getenv("WORKER_HEARTBEAT_SECONDS", "30"))
 WORKER_DEAD_AFTER_SECONDS = float(os.getenv("WORKER_DEAD_AFTER_SECONDS", "120"))
@@ -525,7 +608,13 @@ class RunRegistry:
                 else:
                     doc.pop("_rev", None)
                 try:
-                    db.save(RUN_REGISTRY_DB, run_id, doc)
+                    try:
+                        db.save(RUN_REGISTRY_DB, run_id, doc)
+                    except Exception as e:
+                        if not _too_large(e):
+                            raise
+                        print(f"[run_registry] {run_id} too large to store; cut to fit", flush=True)
+                        db.save(RUN_REGISTRY_DB, run_id, _fit(doc, RUN_DOC_FIT_BYTES))
                     return True
                 except Exception as e:
                     if getattr(e, "status_code", None) == 409 and attempt < attempts - 1:

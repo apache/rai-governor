@@ -170,3 +170,67 @@ def test_a_stop_from_another_worker_is_still_persisted(setup):
     other = rr.RunRegistry(db=db)
     assert other.request_stop(record.run_id, "u") == "persisted_remote"
     assert db.stored(record.run_id)["stop_requested"] is True
+
+
+# --- a run too large to store ------------------------------------------------
+
+class SmallDB(RevDB):
+    """CouchDB's max_document_size: a bigger doc is refused with 413, the
+    way couchdb-python reports it."""
+
+    def __init__(self, limit):
+        super().__init__()
+        self.limit = limit
+
+    def raw_save(self, db, doc_id, doc):
+        import json
+        import couchdb.http
+        if len(json.dumps(doc, default=str)) > self.limit:
+            raise couchdb.http.ServerError((413, ("document_too_large", doc_id)))
+        return super().raw_save(db, doc_id, doc)
+
+
+def test_a_finished_run_too_large_to_store_is_cut_to_fit_and_stored_finished(monkeypatch):
+    import json
+    db = SmallDB(200_000)
+    monkeypatch.setattr(rr, "RUN_DOC_FIT_BYTES", 150_000)
+    reg = rr.RunRegistry(db=db)
+    record = reg.new_record(user_id="u", agent_name="asvs_orchestrate", project="whimsy")
+    for i in range(1500):
+        record.trace.append({"type": "log", "message": f"section {i} " + "x" * 200})
+    result = {"report": "y" * 300_000, "summary": "349 succeeded",
+              "touchstone": {"verdict": "ok", "kinds": [], "reasons": []}}
+    reg.mark_complete(record, status="success", result=result)
+
+    doc = db.stored(record.run_id)
+    assert doc["status"] == "success" and doc["completed_at"]
+    assert len(json.dumps(doc, default=str)) <= 200_000
+    assert doc["result"]["summary"] == "349 succeeded"
+    assert doc["result"]["report"]["omitted"] and doc["result"]["report"]["bytes"] > 300_000
+    assert doc["touchstone"]["verdict"] == "ok" and doc["result"]["touchstone"]["verdict"] == "ok"
+    events = doc["events"]
+    assert events[0]["message"].startswith("section 0 ")
+    assert events[-1]["message"].startswith("section 1499 ")
+    assert any(e.get("type") == "trace_truncated" and "too large" in e["message"] for e in events)
+    assert rr.RunRecord.from_couch_doc(doc).status == "success"
+
+
+def test_a_result_with_no_small_parts_is_replaced_by_its_size(monkeypatch):
+    db = SmallDB(50_000)
+    monkeypatch.setattr(rr, "RUN_DOC_FIT_BYTES", 40_000)
+    reg = rr.RunRegistry(db=db)
+    record = reg.new_record(user_id="u", agent_name="a")
+    reg.mark_complete(record, status="success", result=["z" * 100_000])
+    doc = db.stored(record.run_id)
+    assert doc["status"] == "success" and doc["result"]["omitted"] and doc["result"]["bytes"] > 100_000
+
+
+def test_a_doc_that_fits_is_stored_whole():
+    db = SmallDB(1_000_000)
+    reg = rr.RunRegistry(db=db)
+    record = reg.new_record(user_id="u", agent_name="a")
+    record.trace.append({"type": "log", "message": "one"})
+    reg.mark_complete(record, status="success", result={"a": 1})
+    doc = db.stored(record.run_id)
+    assert doc["result"] == {"a": 1} and "stored_cut" not in doc
+    assert [e.get("message") for e in doc["events"]][-1] == "one"

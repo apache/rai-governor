@@ -40,6 +40,7 @@ A well-formed value isn't enough when it names something:
 | Request body (Apache) | 64 MB | `LimitRequestBody` in the vhost |
 | Pipeline upload | 500 files; a file over 2 MB is skipped without being read | No |
 | Trace events per run | 2,000, each message up to 4,096 bytes | No |
+| Stored run | A run CouchDB refuses as too large (`max_document_size`, 8 MB by default) is cut to 4 MB and saved again: the trace keeps its start and end, and result values over 64 KB become a note of their size | `RUN_DOC_FIT_BYTES` |
 | Agent runs going at once, site-wide (all workers) | Unlimited; past the limit a run queues | `RUN_MAX_CONCURRENT` (0 = unlimited) |
 | Agent runs going at once, per person | Unlimited; past the limit a run queues | `RUN_MAX_PER_USER` (0 = unlimited) |
 | Memory recall | 5 entries, 6,000 characters | `MEMORY_RECALL_MAX_ENTRIES`, `MEMORY_RECALL_MAX_CHARS` |
