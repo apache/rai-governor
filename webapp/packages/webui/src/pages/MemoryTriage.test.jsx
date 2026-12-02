@@ -133,6 +133,8 @@ describe('Triage', () => {
     ALL = Array.from({ length: 120 }, (_, i) => finding(`mem-t-${1000 + i}`, `Finding ${i}`, { finding: { global_id: `FINDING-${i}` } }));
     page('/memories/tooling?tab=triage');
     expect(await screen.findByText('1–50 of 120')).toBeInTheDocument();
+    // The first finding's body loads on its own; wait for it.
+    expect(await screen.findByText('body of mem-t-1000')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }));
     expect(await screen.findByText('50 findings selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Select all 120 in this list' }));
