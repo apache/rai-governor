@@ -148,10 +148,13 @@ describe('Triage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Later (120 findings)' }));
     await waitFor(() => expect(memoryService.later).toHaveBeenCalledWith(ALL.map((h) => h.id), true));
     expect(await screen.findByText('Put 120 in Later')).toBeInTheDocument();
+    // With nothing selected the first finding shows again, loading its body.
+    expect(await screen.findByText('body of mem-t-1000')).toBeInTheDocument();
     // Clearing the page clears what is on it.
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }));
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Clear this page' }));
     expect(screen.queryByText(/findings selected/)).not.toBeInTheDocument();
+    expect(await screen.findByText('body of mem-t-1000')).toBeInTheDocument();
   });
 
   it('sets one finding aside, and brings one back from Later', async () => {
@@ -172,6 +175,7 @@ describe('Triage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to Needs' }));
     await waitFor(() => expect(memoryService.later).toHaveBeenCalledWith(['mem-t-020'], false));
     expect(await screen.findByText('Moved 1 back to Needs a decision')).toBeInTheDocument();
+    expect(await screen.findByText('body of mem-t-020')).toBeInTheDocument();
   });
 
   it('counts the findings by what they need and shows the pipeline\'s evidence', async () => {
