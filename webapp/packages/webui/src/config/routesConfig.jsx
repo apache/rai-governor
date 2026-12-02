@@ -27,6 +27,7 @@ import { AgentCreationFlowProvider } from '../pages/AgentCreationFlow/AgentCreat
 import { DemoCreationFlowProvider } from '../pages/DemoCreationFlow/DemoCreationFlowContext';
 import ProfilePage from '../pages/ProfilePage';
 import AdminPanel from '../pages/AdminPanel';
+import AuthorsOnly from '../components/AuthorsOnly';
 // import extendRoutes from '../extensions/routes/routeExtensions';
 
 const isAdminPanelEnabled = () => {
@@ -125,7 +126,7 @@ export const defaultRoutes = [
   },
   {
     path: '/chat',
-    element: <ChatPage />,
+    element: <AuthorsOnly><ChatPage /></AuthorsOnly>,
   },
   {
     path: '/agent/:agentId',

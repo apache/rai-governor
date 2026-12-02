@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Layout from './Layout';
 import memoryService from '../services/memoryService';
+import { AuthContext } from '../contexts/AuthContextValue';
 
 // Mock child components
 vi.mock('./ProfileMenu', () => ({
@@ -86,6 +87,15 @@ describe('Layout', () => {
     );
 
     expect(screen.getByTestId('floating-chat')).toBeInTheDocument();
+  });
+
+  it('leaves FloatingChat out for someone who may not author', () => {
+    render(
+      <AuthContext.Provider value={{ user: { canAuthor: false } }}>
+        <MemoryRouter><Layout><div>Content</div></Layout></MemoryRouter>
+      </AuthContext.Provider>,
+    );
+    expect(screen.queryByTestId('floating-chat')).not.toBeInTheDocument();
   });
 
   it('logo area is clickable', async () => {

@@ -100,11 +100,18 @@ def test_site_admin_gets_past_the_gate(policy, method, path, body):
     assert r.status_code != 403, r.text
 
 
-def test_chat_with_a_model_provider_is_not_gated(policy):
+def test_chat_with_a_model_provider_is_for_authors(policy):
+    """Without a key of their own, a chat is paid from the server's."""
     body = {"messages": [{"role": "user", "content": "hi"}], "provider": "openai", "model": "gpt-4o-mini"}
-    with patch.object(routes, "process_chat", new_callable=AsyncMock):
+    with patch.object(routes, "process_chat", new_callable=AsyncMock) as chat_mock:
         r = _client(PLAIN).post("/chat", json=body)
-    assert r.status_code == 200, r.text
+        assert r.status_code == 403, r.text
+        chat_mock.assert_not_awaited()
+        assert _client({**ADMIN, "is_site_admin": False, "viewing_as_user": True}).post(
+            "/chat", json=body).status_code == 403
+        assert _client(ADMIN).post("/chat", json=body).status_code == 200
+        policy(uids=["asf:listed"])
+        assert _client(LISTED).post("/chat", json=body).status_code == 200
 
 
 def test_listed_uid_and_all_users(policy):

@@ -30,6 +30,7 @@ Three levels:
 - **Run inputs and results:** the run's owner and the members of its project (`can_see_run`). Only the owner, the project's PMC or a site admin can stop it.
 - **Memory:** a run for a project (every workload run) writes to the project's domain, named for it, and reads only that domain and any `MEMORY_OPEN_DOMAINS`, guidance and earlier decisions included. The project's committers and PMC and site admins read it; its PMC and site admins review it. A run for no project writes to the shared domains (`MEMORY_DOMAINS`, default `dom-scan`), which only site admins and `MEMORY_WRITERS` read unless listed in `MEMORY_OPEN_DOMAINS`. What earlier runs for no project wrote to `dom-scan`, triage included, isn't moved, and a project's runs don't see it unless `dom-scan` is open. Rules in [memory.md](../memory.md).
 - **Agents, pipelines, deployments, MCP and specs:** only those allowed to run agent code (`AGENT_EXEC_ALLOWED`), since agent config can hold secrets.
+- **Chat:** the same people, since a user without a key of their own chats on the server's keys.
 
 ## Where data goes
 

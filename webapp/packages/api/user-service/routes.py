@@ -205,6 +205,9 @@ AUTHOR_DENIED_DETAIL = (
 )
 
 
+CHAT_DENIED_DETAIL = "Chat is limited to those who may write agents on this server."
+
+
 async def get_author_user(user: dict = Depends(get_current_user)) -> dict:
     """``get_current_user`` for routes that read or change agents, pipelines,
     deployments and demo apps. Same people as may run agent code
@@ -497,10 +500,14 @@ def get_effective_api_key(
 
 @router.post("/chat")
 def chat(request: ChatRequest, req: Request, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
-    """Submit a chat request and get a ticket ID"""
+    """Submit a chat request and get a ticket ID. For those who may author
+    agents: a call is paid from this server's keys when the user has none,
+    and everyone signed in would otherwise have an allowance to spend."""
     if request.provider == "gofannon":
         # provider "gofannon" runs a deployed agent's code (ISSUE-023).
         require_agent_exec(user)
+    elif not can_execute_agent_code(user):
+        raise HTTPException(status_code=403, detail=CHAT_DENIED_DETAIL)
     ticket_id = str(uuid.uuid4())
     background_tasks.add_task(process_chat, ticket_id, request, user, req)
     return ChatResponse(

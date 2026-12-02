@@ -1,5 +1,5 @@
 // webapp/packages/webui/src/components/Layout.jsx
-import React, { useEffect, useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import PropTypes from 'prop-types';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -15,10 +15,12 @@ import GovernorIcon from './GovernorIcon';
 import FloatingChat from './FloatingChat';
 import ViewAsBand from './ViewAsBand';
 import memoryService from '../services/memoryService';
+import { AuthContext } from '../contexts/AuthContextValue';
 
 const Layout = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
+  const auth = useContext(AuthContext);
   // Shown only where the API has memory on (MEMORY_ENABLED).
   const [memoryOn, setMemoryOn] = useState(false);
 
@@ -106,7 +108,8 @@ const Layout = ({ children }) => {
         <ViewAsBand />
         {children}
       </Box>
-      <FloatingChat />
+      {/* Chat is for authors (POST /chat); undefined: an older API. */}
+      {auth?.user?.canAuthor !== false && <FloatingChat />}
     </Box>
   );
 };
