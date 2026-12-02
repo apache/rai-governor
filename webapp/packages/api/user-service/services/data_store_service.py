@@ -503,6 +503,12 @@ class AgentDataStoreProxy:
     # Cap value previews so the ops log doesn't bloat on large records.
     # Full values are still written to the DB; this is display only.
     _VALUE_PREVIEW_MAX = 200
+    # Entries one run's log keeps, like its trace: the first OPS_HEAD_KEPT,
+    # one "truncated" entry counting what was dropped, and the latest. A
+    # long pipeline does tens of thousands of operations, and the log is
+    # stored with the run (CouchDB refuses a document over 8 MB).
+    OPS_KEPT = 2000
+    OPS_HEAD_KEPT = 300
 
     def __init__(
         self,
@@ -542,7 +548,18 @@ class AgentDataStoreProxy:
             "ts": naive_utc_now().isoformat(),
             **fields,
         }
-        self._ops_log.append(entry)
+        log = self._ops_log
+        head = self.OPS_HEAD_KEPT
+        if len(log) >= self.OPS_KEPT:
+            if log[head].get("op") != "truncated":
+                log.insert(head, {"op": "truncated", "namespace": "", "agent": self._agent_name,
+                                  "ts": entry["ts"], "dropped": 0})
+            del log[head + 1]
+            marker = log[head]
+            marker["dropped"] += 1
+            marker["message"] = (f"{marker['dropped']} operations not kept here: this log keeps "
+                                 f"the first {head} and the latest {self.OPS_KEPT - head}.")
+        log.append(entry)
 
     def use_namespace(self, namespace: str) -> "AgentDataStoreProxy":
         """Return a new proxy scoped to a specific namespace.

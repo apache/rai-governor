@@ -181,7 +181,10 @@ const EMPTY_OPS = [];
 
 const RunDataPanel = ({ opsLog }) => {
   const [tab, setTab] = useState(0);
-  const ops = opsLog || EMPTY_OPS;
+  // A long run's log keeps its start and its end; the "truncated" entry
+  // between them says how many operations were dropped.
+  const ops = useMemo(() => (opsLog || EMPTY_OPS).filter((o) => o.op !== 'truncated'), [opsLog]);
+  const cut = (opsLog || EMPTY_OPS).find((o) => o.op === 'truncated');
   const aggregated = useMemo(() => aggregateByNamespace(ops), [ops]);
 
   const readCount = useMemo(() => ops.filter((o) => opCategory(o.op) === 'read').length, [ops]);
@@ -217,11 +220,14 @@ const RunDataPanel = ({ opsLog }) => {
         variant="fullWidth"
         sx={{ minHeight: 36, '& .MuiTab-root': { minHeight: 36, fontSize: '0.8rem', textTransform: 'none' } }}
       >
-        <Tab label={`Operations (${ops.length})`} />
+        <Tab label={`Operations (${ops.length}${cut ? ` of ${ops.length + cut.dropped}` : ''})`} />
         <Tab label={`State (${aggregated.length})`} />
       </Tabs>
 
       <Box sx={{ flexGrow: 1, overflowY: 'auto', minHeight: 200 }}>
+        {tab === 0 && cut && (
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ px: 2, pt: 1 }}>{cut.message}</Typography>
+        )}
         {tab === 0 && (
           ops.length === 0 ? (
             <Box sx={{ p: 3, textAlign: 'center' }}>

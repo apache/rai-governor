@@ -613,7 +613,8 @@ class RunRegistry:
                     except Exception as e:
                         if not _too_large(e):
                             raise
-                        print(f"[run_registry] {run_id} too large to store; cut to fit", flush=True)
+                        parts = ", ".join(f"{k} {_bytes(doc.get(k))}" for k in ("result", "events", "ops_log"))
+                        print(f"[run_registry] {run_id} too large to store ({parts} bytes); cut to fit", flush=True)
                         db.save(RUN_REGISTRY_DB, run_id, _fit(doc, RUN_DOC_FIT_BYTES))
                     return True
                 except Exception as e:
