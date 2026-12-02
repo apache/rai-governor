@@ -1,9 +1,10 @@
 """A project's runs and data belong to the project (ISSUE-002).
 
 A run started for a project (``project`` on /agents/run-code/start,
-``?project=`` on /rest/<name>[/start]) is visible to, and stoppable by, the
-project's members. Its data-store records are the project's, under
-``project:<name>``: members read them, the PMC changes them. A run for no
+``?project=`` on /rest/<name>[/start]) is visible to its starter and to the
+project's PMC, who may stop it: a project's results can hold security
+findings, so committers see only the runs they start. Its data-store records
+are the project's, under ``project:<name>``, for the PMC. A run for no
 project is its starter's alone, as before.
 """
 
@@ -108,6 +109,20 @@ def test_project_members_see_and_stop_its_runs(client):
     assert c.post(f"/runs/{shared.run_id}/stop").status_code == 202
 
 
+def test_a_committer_sees_only_the_project_runs_they_started(client):
+    _, reg, c = client
+    mine = reg.new_record(user_id="asf:alice", agent_name="asvs", project="whimsy")
+    theirs = reg.new_record(user_id="asf:pmc", agent_name="asvs", project="whimsy")
+    _as(ALICE)
+    assert _ids(c) == {mine.run_id}
+    assert {r["runId"] for r in c.get("/runs?project=whimsy").json()["runs"]} == {mine.run_id}
+    assert c.get(f"/runs/{theirs.run_id}").status_code == 404
+    assert c.post(f"/runs/{theirs.run_id}/stop").status_code == 404
+    _as(PMC)
+    assert _ids(c) == {mine.run_id, theirs.run_id}
+    assert {r["runId"] for r in c.get("/runs?project=whimsy").json()["runs"]} == {mine.run_id, theirs.run_id}
+
+
 def test_a_run_starts_only_for_a_project_the_caller_is_in(client):
     _, reg, c = client
     body = {"code": "async def run(input_dict, tools):\n    return {'outputText': 'ok'}\n",
@@ -145,14 +160,14 @@ def test_a_long_run_list_keeps_the_newest(client):
     t0 = datetime(2026, 11, 1)
     first = None
     for i in range(130):
-        rec = reg.new_record(user_id="asf:pmc", agent_name=f"a{i}", project="whimsy")
+        rec = reg.new_record(user_id="asf:alice", agent_name=f"a{i}", project="whimsy")
         rec.started_at = t0 + timedelta(minutes=i)
         if i < 129:
             reg.mark_complete(rec, status="success")
         db.save(rr.RUN_REGISTRY_DB, rec.run_id, rec.to_couch_doc())
         first = first or rec
     newest = rec
-    _as(ALICE)
+    _as(PMC)
     runs = c.get("/runs").json()["runs"]
     assert runs[0]["runId"] == newest.run_id
     assert first.run_id not in {r["runId"] for r in runs}
@@ -191,20 +206,23 @@ def test_a_run_for_no_project_writes_its_starters_records(client):
     assert get_data_store_service(db).get("asf:alice", "default", "k") is not None
 
 
-def test_members_read_project_records_and_the_pmc_changes_them(client):
+def test_the_pmc_reads_and_changes_project_records_committers_do_not(client):
     db, _, c = client
     get_data_store_service(db).set("project:whimsy", "reports", "r1", "# report")
     url = "/data-store/namespaces/reports/records/r1?project=whimsy"
 
     _as(ALICE)
-    assert c.get(url).status_code == 200
-    assert c.get("/data-store/namespaces?project=whimsy").status_code == 200
+    assert c.get(url).status_code == 403
+    assert c.get("/data-store/namespaces?project=whimsy").status_code == 403
+    assert c.get("/data-store/namespaces/reports/records?project=whimsy").status_code == 403
+    assert c.get("/data-store/namespaces/reports?project=whimsy").status_code == 403
     assert c.put(url, json={"value": "edited"}).status_code == 403
     assert c.delete(url).status_code == 403
     assert c.delete("/data-store/namespaces/reports?project=whimsy").status_code == 403
     _as(CAROL)
     assert c.get(url).status_code == 403
     _as(PMC)
+    assert c.get(url).status_code == 200
     assert c.put(url, json={"value": "edited"}).status_code == 200
     _as(ALICE)
     assert c.get("/data-store/namespaces/reports/records/r1").status_code == 404   # her own, not the project's

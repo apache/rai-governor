@@ -30,7 +30,7 @@ A well-formed value isn't enough when it names something:
 
 - A project in a request must be one the caller belongs to.
 - A repository input must be one of that project's.
-- A run is seen by its owner and its project's members, and stopped by its owner, the project's PMC or a site admin.
+- A run is seen and stopped by its owner, its project's PMC or a site admin; committers see only their own.
 - A data-store document is returned only when its stored owner and namespace match the request, not just its id.
 
 ## Size and count limits

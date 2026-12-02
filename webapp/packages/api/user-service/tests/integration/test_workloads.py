@@ -143,14 +143,19 @@ def test_a_committer_runs_it_for_their_project(env):
     assert rec.result["saw"]["outputRepo"] == "apache/tooling-runbooks"   # not a secret: findable
     assert rec.input_dict["sourceToken"] == FIXED_PLACEHOLDER
     assert rec.input_dict["outputRepo"] == FIXED_PLACEHOLDER                # inputs: names only
-    _as(BOB)
     seen = c.get(f"/runs/{rec.run_id}").json()
     assert "SECRET" not in json.dumps(seen)
     assert any("token is (set by a site admin)" in (e.get("message") or "") for e in seen["events"])
-
-    _as(BOB)
     listed = c.get("/runs", params={"project": "whimsy", "workload_id": wid}).json()["runs"]
     assert [x["runId"] for x in listed] == [rec.run_id] and listed[0]["workloadId"] == wid
+    # Another committer doesn't see it; the PMC does.
+    _as(BOB)
+    assert c.get(f"/runs/{rec.run_id}").status_code == 404
+    assert c.get("/runs", params={"project": "whimsy", "workload_id": wid}).json()["runs"] == []
+    _as(PMC)
+    assert "SECRET" not in json.dumps(c.get(f"/runs/{rec.run_id}").json())
+    listed = c.get("/runs", params={"project": "whimsy", "workload_id": wid}).json()["runs"]
+    assert [x["runId"] for x in listed] == [rec.run_id]
 
 
 def test_a_failed_runs_error_keeps_the_token_out(env):
@@ -237,12 +242,11 @@ def test_not_published_to_the_project_or_disabled(env):
 def test_members_stop_their_own_runs_the_pmc_stops_any(env):
     _, reg, c = env
     rec = reg.new_record(user_id="asf:alice", agent_name="asvs_orchestrate", project="whimsy")
-    _as(BOB)
-    assert c.post(f"/runs/{rec.run_id}/stop").status_code == 403
-    _as(CAROL)
-    assert c.post(f"/runs/{rec.run_id}/stop").status_code == 404
-    _as(BOB)
-    assert c.post(f"/runs/{rec.run_id}/force-complete", json={"force": True}).status_code == 403
+    # Another committer doesn't see it, so to them it isn't there.
+    for who in (BOB, CAROL):
+        _as(who)
+        assert c.post(f"/runs/{rec.run_id}/stop").status_code == 404
+        assert c.post(f"/runs/{rec.run_id}/force-complete", json={"force": True}).status_code == 404
     _as(PMC)
     assert c.post(f"/runs/{rec.run_id}/stop").status_code == 202
     mine = reg.new_record(user_id="asf:alice", agent_name="asvs_orchestrate", project="whimsy")

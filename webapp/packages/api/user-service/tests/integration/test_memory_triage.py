@@ -177,12 +177,10 @@ async def test_the_reason_and_the_guidance_are_optional(c):
 @pytest.mark.asyncio
 async def test_who_may_decide(c):
     f = await _finding(c)
-    _as(COMMITTER)
-    assert c.post(f"/memory/entries/{f}/disposition",
-                  json={"kind": "fp_wrong", "why": "x"}).status_code == 409   # reads, can't decide
-    _as(OTHER_PMC)
-    assert c.post(f"/memory/entries/{f}/disposition",
-                  json={"kind": "fp_wrong", "why": "x"}).status_code == 404   # can't read it at all
+    for who in (COMMITTER, OTHER_PMC):     # can't read it at all: findings are the PMC's
+        _as(who)
+        assert c.post(f"/memory/entries/{f}/disposition",
+                      json={"kind": "fp_wrong", "why": "x"}).status_code == 404
     _as(PMC)
     mine = c.post("/memory/tooling/entries", json={"summary": "mine", "body": "# m\n",
                                                    "origin": f"asvs:finding:{REPO}"}).json()["frontmatter"]["id"]
@@ -304,13 +302,13 @@ async def test_a_projects_scans_remember_only_their_own_triage(c, monkeypatch):
     # The run for no project keeps to dom-scan, as before.
     assert [e["id"] for e in (await shared.guidance(REPO))["entries"]] == [sg]
 
-    # The project's findings are its members' and site admins', not
-    # everyone's who reads dom-scan.
+    # The project's findings are its PMC's and site admins', not its
+    # committers' or everyone's who reads dom-scan.
     monkeypatch.setenv("MEMORY_WRITERS", "asf:writer")
     writer = {"uid": "asf:writer", "workspaces": []}
     _as(writer)
     assert c.get(f"/memory/entries/{sf}").status_code == 200
-    for who, code in ((COMMITTER, 200), (ADMIN, 200), (OTHER_PMC, 404), (writer, 404)):
+    for who, code in ((PMC, 200), (ADMIN, 200), (COMMITTER, 404), (OTHER_PMC, 404), (writer, 404)):
         _as(who)
         assert c.get(f"/memory/entries/{pf}").status_code == code
 
@@ -397,10 +395,9 @@ async def test_reopen_needs_a_decision_and_a_reviewer(c):
     _as(PMC)
     assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 409
     c.post(f"/memory/entries/{f}/disposition", json={"kind": "fp_wrong"})
-    _as(COMMITTER)
-    assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 409
-    _as(OTHER_PMC)
-    assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 404
+    for who in (COMMITTER, OTHER_PMC):
+        _as(who)
+        assert c.post(f"/memory/entries/{f}/reopen", json={}).status_code == 404
     assert _row(c, f)["decision"]["kind"] == "fp_wrong"
 
 
@@ -528,7 +525,7 @@ async def test_decisions_import_from_a_file_for_one_run(c):
     assert c.post("/memory/tooling/dispositions/import", json={"run": "run-1", "file": {
         "dispositions": [{"kind": "valid"}]}}).status_code == 422
     _as(COMMITTER)
-    assert c.post("/memory/tooling/dispositions/import", json=body).status_code == 409
+    assert c.post("/memory/tooling/dispositions/import", json=body).status_code == 404
 
 
 @pytest.mark.asyncio

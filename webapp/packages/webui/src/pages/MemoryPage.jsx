@@ -125,7 +125,7 @@ export default function MemoryPage() {
       {!info && !error && <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress size={28} /></Box>}
       {info && domains.length === 0 && (
         <Alert severity="info">
-          There is no memory you can read yet. Each project has its own, which its committers can read once a run or its PMC has written to it.
+          There is no memory you can read yet. Each project has its own, which its PMC can read once a run has written to it.
         </Alert>
       )}
       {info && domains.length > 0 && !current && (

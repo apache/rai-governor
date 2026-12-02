@@ -1,8 +1,9 @@
 """A project's memory domain is its own (ISSUE-002).
 
-The domain is named for the project (``whimsy``). Its members read it, its
-PMC writes and reviews it, and an agent running for the project writes into
-it at raw. Shared domains (MEMORY_DOMAINS) are for site admins and
+The domain is named for the project (``whimsy``). Its PMC reads, writes and
+reviews it (it holds security findings), committers don't, and an agent
+running for the project, whoever started it, reads it and writes into it at
+raw. Shared domains (MEMORY_DOMAINS) are for site admins and
 MEMORY_WRITERS unless listed in MEMORY_OPEN_DOMAINS, and a project's run
 reads only the open ones, whoever launched it.
 """
@@ -69,24 +70,22 @@ def test_domain_names(client):
 
 # --- routes ------------------------------------------------------------------
 
-def test_pmc_writes_members_read_others_get_404(client):
+def test_the_pmc_reads_and_writes_committers_and_others_get_404(client):
     _as(PMC)
     r = client.post("/memory/whimsy/entries", json=BODY)
     assert r.status_code == 201, r.text
     eid = r.json()["frontmatter"]["id"]
     assert eid.startswith("mem-whimsy-")
-
-    _as(COMMITTER)
     assert [h["id"] for h in client.get("/memory/whimsy/search").json()["hits"]] == [eid]
     assert client.get(f"/memory/entries/{eid}").status_code == 200
-    assert client.get(f"/memory/entries/{eid}/history").status_code == 200
-    assert client.post("/memory/whimsy/entries", json=BODY).status_code == 403
 
-    _as(OTHER)
-    assert client.get("/memory/whimsy/search").status_code == 404
-    assert client.get(f"/memory/entries/{eid}").status_code == 404
-    assert client.get(f"/memory/entries/{eid}/history").status_code == 404
-    assert client.post("/memory/whimsy/recall", json={"question": "sql"}).status_code == 404
+    for who in (COMMITTER, OTHER):
+        _as(who)
+        assert client.get("/memory/whimsy/search").status_code == 404
+        assert client.get(f"/memory/entries/{eid}").status_code == 404
+        assert client.get(f"/memory/entries/{eid}/history").status_code == 404
+        assert client.post("/memory/whimsy/recall", json={"question": "sql"}).status_code == 404
+        assert client.post("/memory/whimsy/entries", json=BODY).status_code in (403, 404)
 
 
 def test_the_pmc_reviews_committers_do_not(client):
@@ -94,7 +93,7 @@ def test_the_pmc_reviews_committers_do_not(client):
     eid = client.post("/memory/whimsy/entries", json=BODY).json()["frontmatter"]["id"]
     _as(COMMITTER)
     r = client.post(f"/memory/entries/{eid}/review", json={"action": "keep"})
-    assert r.status_code == 403
+    assert r.status_code == 404
     _as(ADMIN)
     r = client.post(f"/memory/entries/{eid}/review", json={"action": "curate", "why": "read board.rb"})
     assert r.status_code == 200, r.text
@@ -139,16 +138,16 @@ def test_domains_lists_what_each_person_may_read(client):
         _as(user)
         return {d["domain"]: (d["kind"], d["canWrite"]) for d in client.get("/memory/domains").json()["domains"]}
 
-    assert listed(COMMITTER) == {"whimsy": ("project", False)}
+    assert listed(COMMITTER) == {}
     assert listed(PMC) == {"whimsy": ("project", True)}
-    assert listed(OTHER) == {"tomcat": ("project", False)}
+    assert listed(OTHER) == {}
     assert listed(ADMIN) == {"dom-scan": ("shared", True), "tomcat": ("project", True),
                              "whimsy": ("project", True)}
 
 
 def test_domain_counts_are_the_same_read_whole_or_one_at_a_time(client, monkeypatch):
     """A site admin's list counts every domain from one read of the index,
-    not one query per domain; a member's matches it for their domain."""
+    not one query per domain; a PMC member's matches it for their domain."""
     _as(PMC)
     client.post("/memory/whimsy/entries", json=BODY)
     client.post("/memory/whimsy/entries", json={**BODY, "summary": "another"})
@@ -166,7 +165,7 @@ def test_domain_counts_are_the_same_read_whole_or_one_at_a_time(client, monkeypa
     admin = counts(ADMIN)
     assert "memory_index" not in finds
     assert admin["whimsy"]["entries"] == 2 and admin["dom-scan"]["entries"] == 1
-    assert counts(COMMITTER) == {"whimsy": admin["whimsy"]}
+    assert counts(PMC) == {"whimsy": admin["whimsy"]}
 
 
 def test_status_says_memory_is_on_without_counting(client, monkeypatch):

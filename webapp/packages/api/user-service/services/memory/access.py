@@ -9,8 +9,9 @@ Two kinds of domain:
   come from private repositories.
 - A **project** domain is named for the project, by its LDAP name
   (``whimsy``), the same name llmao uses. It exists from its first write.
-  The project's members read it; its PMC and site admins write and review
-  it; an agent running for the project writes into it at raw.
+  Its PMC and site admins read, write and review it: it holds security
+  findings. An agent running for the project reads it and writes into it
+  at raw, whoever started the run.
 
 Nobody reviews an entry they wrote; that rule is the service's.
 """
@@ -20,7 +21,7 @@ from __future__ import annotations
 import os
 from typing import List, Optional
 
-from auth.project_access import PROJECT_RE, is_admin, is_member, is_site_admin
+from auth.project_access import PROJECT_RE, is_admin, is_site_admin
 
 
 def _csv(name: str, default: str = "") -> List[str]:
@@ -63,7 +64,7 @@ def can_read(user: Optional[dict], domain: str) -> bool:
     if is_shared(domain):
         return _shared_writer(user) or domain in open_domains()
     project = project_of(domain)
-    return project is not None and is_member(user, project)
+    return project is not None and is_admin(user, project)
 
 
 def can_write(user: Optional[dict], domain: str) -> bool:

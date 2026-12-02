@@ -24,11 +24,11 @@ Entries are stored in the S3-compatible store when `STORAGE_PROVIDER=s3`. Otherw
 There are two kinds of domain.
 
 - **Shared domains** are the ones in `MEMORY_DOMAINS`. Site admins and `MEMORY_WRITERS` read, write and review them. Anyone else signed in reads only those also in `MEMORY_OPEN_DOMAINS`, because admin runs can record findings from private repositories there.
-- **A project's domain** is named for the project, by its LDAP name (`whimsy`), and exists from its first write. The project's committers and PMC read it; its PMC and site admins write and review it.
+- **A project's domain** is named for the project, by its LDAP name (`whimsy`), and exists from its first write. Its PMC and site admins read, write and review it. Committers don't read it: it holds security findings.
 
 | | Shared domain | Open shared domain | Project domain |
 |---|---|---|---|
-| Read, search, ask | site admins, `MEMORY_WRITERS` | anyone signed in | the project's committers and PMC |
+| Read, search, ask | site admins, `MEMORY_WRITERS` | anyone signed in | the project's PMC, site admins |
 | Write and review | site admins, `MEMORY_WRITERS` | site admins, `MEMORY_WRITERS` | the project's PMC, site admins |
 
 A domain you can't read answers 404, as one that doesn't exist does. A `dom-` name that isn't in `MEMORY_DOMAINS` doesn't exist.

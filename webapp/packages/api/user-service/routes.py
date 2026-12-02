@@ -12,7 +12,7 @@ from pydantic.config import ConfigDict
 
 from config import settings
 from auth.agent_exec import DENIED_DETAIL as AGENT_EXEC_DENIED_DETAIL, can_execute_agent_code
-from auth.project_access import can_see_run, check_project, is_admin, member_projects
+from auth.project_access import can_see_run, check_project, is_admin, pmc_projects
 from services.agent_trace import Trace
 from dependencies import (
     _execute_agent_code,
@@ -1294,19 +1294,22 @@ def list_runs(
     runs screen uses this so its past-runs list only shows that
     agent's history rather than everything the user has ever run.
 
-    ``?project=<name>`` lists that project's runs alone (members and site
-    admins), and ``?workload_id=`` one workload's (the Workloads page, B11).
+    ``?project=<name>`` lists that project's runs alone, and
+    ``?workload_id=`` one workload's (the Workloads page, B11). Every run
+    of a project for its PMC and site admins; for its committers, their own
+    (can_see_run).
     """
     from services.run_registry import get_run_registry
     registry = get_run_registry()
     uid = user.get("uid") or ""
     if project:
         project = check_project(user, project)
-        records = registry.list_for_user(uid, agent_id=agent_id, projects=[project],
+        records = registry.list_for_user(uid, agent_id=agent_id,
+                                         projects=[project] if is_admin(user, project) else [],
                                          workload_id=workload_id, limit=limit)
         records = [r for r in records if r.project == project]
     else:
-        records = registry.list_for_user(uid, agent_id=agent_id, projects=member_projects(user),
+        records = registry.list_for_user(uid, agent_id=agent_id, projects=pmc_projects(user),
                                          workload_id=workload_id, limit=limit)
     _fill_queue_positions(registry, records)
     return {"runs": [r.to_summary() for r in records]}
@@ -1529,9 +1532,9 @@ def stop_run(
     if outcome == "not_found":
         raise HTTPException(status_code=404, detail="Run not found or already complete")
     if outcome == "forbidden":
-        # A member sees the project's runs but stops only their own; the
-        # PMC and site admins stop any (B11). Anyone who can't see the run
-        # gets 404, so its existence isn't leaked.
+        # Whoever started it and the PMC and site admins stop it (B11).
+        # Anyone who can't see the run gets 404, so its existence isn't
+        # leaked; everyone who can see one may stop it, so 403 is a backstop.
         rec = get_run_registry().get(run_id)
         if rec is not None and can_see_run(user, rec.user_id, rec.project):
             raise HTTPException(status_code=403,
@@ -2023,14 +2026,14 @@ def _get_data_store_dep(db: DatabaseService = Depends(get_db)) -> DataStoreServi
 
 def _store_owner(user: dict, project: Optional[str], write: bool) -> str:
     """Whose data-store records a request reads or changes: the caller's own,
-    or with ``?project=<name>`` that project's (ISSUE-002). Members read a
-    project's records; changing or clearing them is for its PMC and site
-    admins."""
-    from auth.project_access import data_owner, is_admin
+    or with ``?project=<name>`` that project's (ISSUE-002). A project's
+    records are its runs' results, so reading them, like changing or
+    clearing them, is for its PMC and site admins."""
+    from auth.project_access import data_owner
 
     project = check_project(user, project)
-    if project and write and not is_admin(user, project):
-        raise HTTPException(status_code=403, detail=f"Changing {project}'s records is for its PMC")
+    if project and not is_admin(user, project):
+        raise HTTPException(status_code=403, detail=f"{project}'s records are for its PMC")
     return data_owner(user, project)
 
 

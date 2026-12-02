@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from dependencies import get_db, get_user_service_dep
-from auth.project_access import member_projects
+from auth.project_access import pmc_projects
 from routes import get_current_user
 from services.memory import access
 from services.memory.entry import Confidence, EntryError, EntryType
@@ -188,10 +188,10 @@ def status(user: dict = Depends(get_current_user)) -> Dict[str, Any]:
 
 
 async def _readable_domains(user: dict, service) -> List[str]:
-    """Every domain the caller may read: the shared ones, their projects',
-    and for a site admin every project domain that has entries."""
+    """Every domain the caller may read: the shared ones, those of the
+    projects whose PMC they're on, and for a site admin every project domain that has entries."""
     names = [d for d in access.shared_domains() if access.can_read(user, d)]
-    projects = set(member_projects(user))
+    projects = set(pmc_projects(user))
     if user.get("is_site_admin"):
         projects |= {d for d in await service.domains() if access.project_of(d)}
     names += sorted(p for p in projects if access.project_of(p))
@@ -208,12 +208,12 @@ async def domains(
 ) -> Dict[str, Any]:
     """The domains the caller may read, with counts and what they may do in each.
 
-    Shared domains first, then project domains: the caller's projects, and
-    for site admins every project domain that has entries.
+    Shared domains first, then project domains: those of the projects whose
+    PMC the caller is on, and for site admins every project domain that has entries.
     """
     service = get_memory_service(db)
     names = [d for d in access.shared_domains() if access.can_read(user, d)]
-    projects = set(member_projects(user))
+    projects = set(pmc_projects(user))
     if user.get("is_site_admin"):
         # A site admin's list is every domain with entries: one read of the
         # index finds them and counts them all.

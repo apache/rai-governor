@@ -139,8 +139,9 @@ def test_readers_and_strangers(c):
     _as(COMMITTER)
     out = c.post("/memory/reviews/batch", json={"ids": [a, t], "action": "keep"}).json()
     assert out["applied"] == []
+    # A committer doesn't read the project's memory either.
     assert {s["id"]: s["reason"] for s in out["skipped"]} == {
-        a: "You can read whimsy but not review it", t: "No such entry"}
+        a: "No such entry", t: "No such entry"}
 
     _as(TOMCAT_PMC)
     batch = c.post("/memory/reviews/batch", json={"ids": [t], "action": "demote", "why": "x"}).json()["batch"]

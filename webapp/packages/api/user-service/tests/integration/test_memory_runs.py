@@ -1,8 +1,8 @@
 """Memory entries know the run that wrote them (B11).
 
 An agent's ``memory.write`` stamps the run id, which agent code can't set or
-change. A domain's readers can list its entries by run and see which runs
-wrote into it; the run page tallies a run's entries per domain. What the run
+change. A domain's readers (for a project's, its PMC) can list its entries
+by run and see which runs wrote into it; the run page tallies a run's entries per domain. What the run
 itself was (its agent, status, project) shows only to someone who may see
 the run.
 """
@@ -26,6 +26,7 @@ def _ws(*pairs):
 
 
 COMMITTER = {"uid": "asf:alice", "workspaces": _ws(("whimsy", "member"))}
+PMC = {"uid": "asf:pmc", "workspaces": _ws(("whimsy", "admin"))}
 OTHER = {"uid": "asf:carol", "workspaces": _ws(("tomcat", "member"))}
 ADMIN = {"uid": "asf:root", "is_site_admin": True, "workspaces": []}
 
@@ -73,6 +74,8 @@ async def test_agent_entries_carry_their_run(env):
     db, reg, c = env
     rec, ids = await _run(db, reg)
     _Who.user = COMMITTER
+    assert c.get("/memory/whimsy/search", params={"run": rec.run_id}).status_code == 404
+    _Who.user = PMC
     for eid in ids:
         assert c.get(f"/memory/entries/{eid}").json()["frontmatter"]["run"] == rec.run_id
     hits = c.get("/memory/whimsy/search", params={"run": rec.run_id, "limit": 500}).json()["hits"]
@@ -98,7 +101,7 @@ async def test_runs_per_domain_and_entries_per_run(env):
     db, reg, c = env
     first, _ = await _run(db, reg)
     second, _ = await _run(db, reg)
-    _Who.user = COMMITTER
+    _Who.user = PMC
     runs = c.get("/memory/whimsy/runs").json()["runs"]
     assert [r["run"] for r in runs] == [second.run_id, first.run_id]
     assert runs[0]["entries"] == 2 and runs[0]["by_type"] == {"fact": 2} and runs[0]["by_tier"] == {"raw": 2}
@@ -106,12 +109,13 @@ async def test_runs_per_domain_and_entries_per_run(env):
     assert "inputDict" not in runs[0]["info"]
 
     by_run = c.get(f"/memory/by-run/{first.run_id}").json()
-    assert [(d["domain"], d["entries"], d["canReview"]) for d in by_run["domains"]] == [("whimsy", 2, False)]
+    assert [(d["domain"], d["entries"], d["canReview"]) for d in by_run["domains"]] == [("whimsy", 2, True)]
 
-    _Who.user = OTHER
-    assert c.get("/memory/whimsy/runs").status_code == 404
-    assert c.get(f"/memory/by-run/{first.run_id}").json() == {
-        "run": {"runId": first.run_id, "visible": False}, "domains": []}
+    for who in (COMMITTER, OTHER):
+        _Who.user = who
+        assert c.get("/memory/whimsy/runs").status_code == 404
+        assert c.get(f"/memory/by-run/{first.run_id}").json() == {
+            "run": {"runId": first.run_id, "visible": False}, "domains": []}
 
 
 SEER = '''
@@ -139,7 +143,7 @@ async def test_a_run_that_finds_an_entry_again_shows_it(env):
             user_id="asf:root", user_basic_info={"is_site_admin": True},
             agent_name="asvs_compare", trace=later.trace, project="whimsy",
         )
-    _Who.user = COMMITTER
+    _Who.user = PMC
     hits = c.get("/memory/whimsy/search", params={"run": later.run_id}).json()["hits"]
     assert [h["id"] for h in hits] == [ids[0]]
     assert hits[0]["run"] == first.run_id and hits[0]["seen_in_runs"][-1] == later.run_id
@@ -182,11 +186,13 @@ async def test_runs_across_domains_for_whoever_may_see_them(env):
     assert runs[1]["domains"] == [{"domain": "whimsy", "entries": 3, "seen": 0, "findings": 2,
                                    "decided": 1, "needs": 1, "proposals": 1,
                                    "repos": ["apache/whimsy"]}]
-    # A committer: their project's runs. Another project's member: theirs.
-    _Who.user = COMMITTER
+    # A PMC member: their project's runs. Committers, even of the run's
+    # own project, read no project's memory.
+    _Who.user = PMC
     assert [r["run"] for r in c.get("/memory/runs").json()["runs"]] == [mine.run_id]
-    _Who.user = OTHER
-    assert [r["run"] for r in c.get("/memory/runs").json()["runs"]] == [theirs.run_id]
+    for who in (COMMITTER, OTHER):
+        _Who.user = who
+        assert c.get("/memory/runs").json()["runs"] == []
 
 
 FORGER = '''

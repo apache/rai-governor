@@ -48,6 +48,12 @@ def member_projects(user: Optional[dict]) -> Set[str]:
     return set(_roles(user))
 
 
+def pmc_projects(user: Optional[dict]) -> Set[str]:
+    """Projects whose PMC the user is on: whose results they see, every
+    run's included."""
+    return {p for p, role in _roles(user).items() if role == "admin"}
+
+
 def is_member(user: Optional[dict], project: Optional[str]) -> bool:
     if not project:
         return False
@@ -82,7 +88,9 @@ def data_owner(user: Optional[dict], project: Optional[str]) -> str:
 
 
 def can_see_run(user: Optional[dict], run_user_id: Optional[str], run_project: Optional[str]) -> bool:
+    """Its owner, and its project's PMC and site admins. A project's results
+    can hold security findings, so committers see only the runs they start."""
     uid = (user or {}).get("uid")
     if uid and run_user_id == uid:
         return True
-    return is_member(user, run_project)
+    return is_admin(user, run_project)
