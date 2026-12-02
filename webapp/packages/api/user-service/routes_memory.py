@@ -287,7 +287,7 @@ async def search(
 @router.get("/{domain}/triage", dependencies=[per_user("memory_search", get_current_user)])
 async def triage_list(
     domain: str,
-    view: str = Query("needs", pattern="^(needs|suggested|proposals|decided|unlocated)$"),
+    view: str = Query("needs", pattern="^(needs|suggested|later|proposals|decided|unlocated)$"),
     run: Optional[str] = Query(None, max_length=64),
     repo: Optional[str] = Query(None, max_length=200, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"),
     offset: int = Query(0, ge=0),
@@ -295,7 +295,7 @@ async def triage_list(
     user: dict = Depends(get_current_user),
     db=Depends(get_db),
 ) -> Dict[str, Any]:
-    """One page of a Triage list (needs a decision, has a suggestion,
+    """One page of a Triage list (needs a decision, has a suggestion, later,
     proposals, decided, files not found), oldest first, with every list's
     count and the repos there are. run: that run's; none, the domain's.
     repo: one repo's."""
@@ -585,6 +585,24 @@ async def import_dispositions(
         raise HTTPException(status_code=404, detail=f"No memory domain {domain!r}")
     except Refused as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+
+
+class LaterBody(BaseModel):
+    ids: List[str] = Field(..., min_length=1, max_length=1000)
+    on: bool = True
+
+
+@router.post("/later", dependencies=_write_limit)
+async def later(
+    body: LaterBody,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    """Put undecided findings in Triage's Later list (on), or back in Needs
+    (off). Not a decision: scans and Touchstone still see them undecided."""
+    may_read, may_review = _gates(user)
+    return await _triage(db).later(body.ids, human_author(user["uid"]), body.on,
+                                   may_read=may_read, may_review=may_review)
 
 
 class ReopenBody(BaseModel):

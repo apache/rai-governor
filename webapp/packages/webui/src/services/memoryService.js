@@ -175,6 +175,12 @@ const memoryService = {
     return request(`/memory/${enc(domain)}/digest?${new URLSearchParams({ repo })}`);
   },
 
+  // Undecided findings into Triage's Later list (on), or back to Needs.
+  // Not a decision: scans still see them undecided.
+  later(ids, on = true) {
+    return request('/memory/later', { method: 'POST', body: JSON.stringify({ ids, on }) });
+  },
+
   // Take back one finding's decision, however old: it goes back to triage.
   reopen(id, why) {
     return request(`/memory/entries/${enc(id)}/reopen`, { method: 'POST', body: JSON.stringify({ why: why || '' }) });

@@ -87,6 +87,7 @@ export function category(h) {
   if (!isFinding(h)) return 'other';
   if (h.disposition) return 'decided';
   if (h.status) return 'closed';
+  if (h.later) return 'later';
   return h.evidence?.suggested?.kind ? 'suggested' : 'needs';
 }
 

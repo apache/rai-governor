@@ -50,9 +50,10 @@ def is_triaged(row: Dict[str, Any]) -> bool:
 _TRIAGED_REPO_RE = re.compile(r"^(?:(?:asvs|glasswing):finding:|proposal:guidance:)([^/]+/[^/@]+)")
 
 # Triage's lists. needs: findings not decided (suggested ones too);
-# suggested: those a scan suggested a decision for; unlocated: undecided
-# ones whose patch step couldn't find the files.
-TRIAGE_VIEWS = ("needs", "suggested", "proposals", "decided", "unlocated")
+# suggested: those a scan suggested a decision for; later: undecided ones a
+# person put aside to come back to; unlocated: undecided ones whose patch
+# step couldn't find the files.
+TRIAGE_VIEWS = ("needs", "suggested", "later", "proposals", "decided", "unlocated")
 
 
 def triage_repo(row: Dict[str, Any]) -> Optional[str]:
@@ -62,8 +63,10 @@ def triage_repo(row: Dict[str, Any]) -> Optional[str]:
 
 
 def triage_category(row: Dict[str, Any]) -> Optional[str]:
-    """needs, suggested, proposals, decided or closed (set aside without a
-    decision, or a proposal answered); None if Triage doesn't list it."""
+    """needs, suggested, later, proposals, decided or closed (set aside
+    without a decision, or a proposal answered); None if Triage doesn't
+    list it. Later is not a decision: scans and Touchstone see it as
+    undecided."""
     origin = row.get("origin") or ""
     if origin.startswith("proposal:guidance:"):
         return "closed" if row.get("status") else "proposals"
@@ -73,6 +76,8 @@ def triage_category(row: Dict[str, Any]) -> Optional[str]:
         return "decided"
     if row.get("status"):
         return "closed"
+    if row.get("later"):
+        return "later"
     return "suggested" if ((row.get("evidence") or {}).get("suggested") or {}).get("kind") else "needs"
 
 
@@ -85,8 +90,8 @@ def _origin_in(origin: str, wants) -> bool:
 # disposition of a finding, and what a scan found about it. The frontmatter
 # is shared with tooling-memory and stays as it is, so these live on the row
 # only, and a rewrite of the row from the entry (a review, a supersede) keeps
-# them.
-ROW_ONLY = ("disposition", "decision", "evidence", "seen_in_runs")
+# them. later: who put an undecided finding aside for later, and when.
+ROW_ONLY = ("disposition", "decision", "evidence", "seen_in_runs", "later")
 
 # A scan's finding, as triage counts it (triageFormat.isFinding).
 _FINDING = re.compile(r"^(asvs|glasswing):finding:")
@@ -301,7 +306,7 @@ class MemoryIndex:
                     lists["suggested"].append(r)
                 if ((r.get("evidence") or {}).get("patch") or {}).get("status") == "unlocated":
                     lists["unlocated"].append(r)
-            elif c in ("proposals", "decided"):
+            elif c in ("later", "proposals", "decided"):
                 lists[c].append(r)
         chosen = sorted(lists[view], key=lambda r: r.get("created") or "")
         start = max(0, offset)
@@ -372,7 +377,7 @@ class MemoryIndex:
                 for r in mine + [s for s in (row.get("seen_in_runs") or []) if s not in mine]:
                     run = runs.setdefault(r, {"run": r, "last": None, "domains": {}})
                     t = run["domains"].setdefault(d, {"domain": d, "entries": 0, "seen": 0, "findings": 0,
-                                                      "decided": 0, "needs": 0, "proposals": 0,
+                                                      "decided": 0, "needs": 0, "later": 0, "proposals": 0,
                                                       "repos": set()})
                     if r in mine:
                         t["entries"] += 1
@@ -390,6 +395,8 @@ class MemoryIndex:
                             t["repos"].add("/".join(parts[:2]))
                         if row.get("disposition"):
                             t["decided"] += 1
+                        elif live and row.get("later"):
+                            t["later"] += 1
                         elif live:
                             t["needs"] += 1
                     elif origin.startswith("proposal:guidance:") and live:

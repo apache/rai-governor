@@ -443,7 +443,7 @@ async def test_triage_lists_page_and_count_across_runs_and_repos(c):
         return c.get("/memory/tooling/triage", params=params).json()
 
     out = page()
-    assert out["counts"] == {"needs": 5, "suggested": 1, "proposals": 1, "decided": 1, "unlocated": 1}
+    assert out["counts"] == {"needs": 5, "suggested": 1, "later": 0, "proposals": 1, "decided": 1, "unlocated": 1}
     assert out["repos"] == ["apache/other", REPO]
     assert [h["id"] for h in out["hits"]] == a[1:] + [b] and out["total"] == 5
     assert profile not in [h["id"] for h in out["hits"]]
@@ -610,3 +610,66 @@ async def test_an_import_matches_by_title_when_the_run_recorded_no_ids(c):
     out = c.post("/memory/tooling/dispositions/import", json={"run": "run-i", "file": {"dispositions": [
         {"finding": "FINDING-002", "title": "Same title", "kind": "valid"}]}}).json()
     assert out["lines"][0]["status"] == "not found" and "detail" not in out["lines"][0]
+
+
+@pytest.mark.asyncio
+async def test_later_sets_findings_aside_without_deciding_them(c):
+    """Later moves undecided findings out of Needs into their own list. It
+    isn't a decision: no review record, no trust change, nothing a scan is
+    told, and a decision recorded afterwards takes it out."""
+    from services.memory.service import bind_run
+    bind_run("run-a")
+    a = [await _finding(c, f"A{i}") for i in range(4)]
+    p = await c.mem.write(summary="Proposal", body="x", origin=f"proposal:guidance:{REPO}", model="m")
+    bind_run(None)
+    _as(PMC)
+    c.post(f"/memory/entries/{a[3]}/disposition", json={"kind": "valid"})
+    before = c.get(f"/memory/entries/{a[0]}/history").json()["reviews"]
+
+    out = c.post("/memory/later", json={"ids": [a[0], a[1], a[3], p, "mem-tooling-nothere1"]}).json()
+    assert out["applied"] == [a[0], a[1]]
+    assert {s["id"]: s["reason"] for s in out["skipped"]} == {
+        a[3]: "Decided already", p: "Only a scan's findings go to Later",
+        "mem-tooling-nothere1": "No such entry"}
+    assert _row(c, a[0])["later"]["by"] == "human:asf:pmc"
+
+    def page(**params):
+        return c.get("/memory/tooling/triage", params=params).json()
+
+    out = page()
+    assert [h["id"] for h in out["hits"]] == [a[2]]
+    assert out["counts"]["needs"] == 1 and out["counts"]["later"] == 2
+    later = page(view="later")
+    assert [h["id"] for h in later["hits"]] == [a[0], a[1]] and later["hits"][0]["later"]["by"] == "human:asf:pmc"
+    assert [h["id"] for h in page(run="run-a", view="later")["hits"]] == [a[0], a[1]]
+    counts = {d["domain"]: d for d in c.get("/memory/domains").json()["domains"]}["tooling"]
+    assert counts["triage"] == 1
+    _as(ADMIN)    # every run, those without a run record too
+    runs = {r["run"]: r for r in c.get("/memory/runs").json()["runs"]}
+    assert runs["run-a"]["domains"][0]["needs"] == 1 and runs["run-a"]["domains"][0]["later"] == 2
+    _as(PMC)
+
+    # Not a decision: no review record, no trust change, and scans see it undecided.
+    assert c.get(f"/memory/entries/{a[0]}/history").json()["reviews"] == before
+    assert _fm(c, a[0])["trust_tier"] == "raw"
+    hits = await c.mem.search(None, origin=f"asvs:finding:{REPO}/atr", disposition="any", limit=50)
+    assert {h["id"] for h in hits} == {a[3]}
+
+    # Twice is skipped; back to Needs; a decision takes it out of Later.
+    again = c.post("/memory/later", json={"ids": [a[0]]}).json()
+    assert again["applied"] == [] and again["skipped"][0]["reason"] == "In Later already"
+    back = c.post("/memory/later", json={"ids": [a[0]], "on": False}).json()
+    assert back["applied"] == [a[0]] and "later" not in _row(c, a[0])
+    assert c.post(f"/memory/entries/{a[1]}/disposition", json={"kind": "fp_wrong"}).status_code == 200
+    out = page()
+    assert out["counts"]["later"] == 0 and out["counts"]["decided"] == 2
+    # Reopened, it goes back to Needs, not Later.
+    assert c.post(f"/memory/entries/{a[1]}/reopen", json={}).status_code == 200
+    assert a[1] in [h["id"] for h in page()["hits"]]
+
+    # Who may: the PMC; a committer and another project's PMC can't see them.
+    for who in (COMMITTER, OTHER_PMC):
+        _as(who)
+        out = c.post("/memory/later", json={"ids": [a[2]]}).json()
+        assert out["applied"] == [] and out["skipped"][0]["reason"] == "No such entry"
+    assert c.get("/memory/tooling/triage", params={"view": "later"}).status_code == 404

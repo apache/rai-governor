@@ -184,7 +184,7 @@ async def test_runs_across_domains_for_whoever_may_see_them(env):
     assert [r["run"] for r in runs] == [theirs.run_id, mine.run_id]     # newest first, every run
     assert runs[1]["info"]["visible"] and runs[1]["info"]["agentName"] == "asvs_consolidate"
     assert runs[1]["domains"] == [{"domain": "whimsy", "entries": 3, "seen": 0, "findings": 2,
-                                   "decided": 1, "needs": 1, "proposals": 1,
+                                   "decided": 1, "needs": 1, "later": 0, "proposals": 1,
                                    "repos": ["apache/whimsy"]}]
     # A PMC member: their project's runs. Committers, even of the run's
     # own project, read no project's memory.

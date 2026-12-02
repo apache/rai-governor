@@ -44,7 +44,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from fastapi import HTTPException
 
 from .entry import Entry, EntryError, EntryType, Status, TrustTier
-from .index import INDEX_DB, MAX_SEEN_RUNS, in_run
+from .index import _FINDING as _FINDING_ORIGIN, INDEX_DB, MAX_SEEN_RUNS, in_run
 from .service import (
     REVIEW_INTERVAL_DAYS,
     REVIEWS_DB,
@@ -310,6 +310,46 @@ class Triage:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
         return {"run": run, "applied": apply, "report_checked": report_ok, "counts": counts, "lines": out}
 
+    async def later(self, ids: List[str], reviewer: str, on: bool = True,
+                    may_read=None, may_review=None) -> Dict[str, Any]:
+        """Put undecided findings aside to come back to (Triage's Later
+        list), or back into Needs. Not a decision: nothing is recorded as
+        decided, no guidance is written, and scans and Touchstone see the
+        finding as undecided. A decision recorded later takes it out."""
+        applied, skipped = [], []
+        for entry_id in dict.fromkeys(ids):
+            try:
+                entry = await self.s.get(entry_id)
+            except (NotFound, EntryError):
+                skipped.append({"id": entry_id, "reason": "No such entry"})
+                continue
+            domain = entry.front.domain
+            if may_read is not None and not may_read(domain):
+                skipped.append({"id": entry_id, "reason": "No such entry"})
+                continue
+            if may_review is not None and not may_review(domain):
+                skipped.append({"id": entry_id, "reason": f"You can read {domain} but not decide on it"})
+                continue
+            if not _FINDING_ORIGIN.match(entry.front.origin or ""):
+                skipped.append({"id": entry_id, "reason": "Only a scan's findings go to Later"})
+                continue
+            row = await asyncio.to_thread(self.s.index.get, entry_id) or {}
+            if row.get("disposition"):
+                skipped.append({"id": entry_id, "reason": "Decided already"})
+                continue
+            if entry.front.status is not None:
+                skipped.append({"id": entry_id, "reason": f"{entry_id} is {entry.front.status.value}"})
+                continue
+            if bool(row.get("later")) == on:
+                skipped.append({"id": entry_id, "reason": "In Later already" if on else "Not in Later"})
+                continue
+            if on:
+                await asyncio.to_thread(self.s.index.upsert, entry, {"later": {"by": reviewer, "at": _now()}})
+            else:
+                await asyncio.to_thread(self.s.index.upsert, entry, None, ("later",))
+            applied.append(entry_id)
+        return {"later": on, "applied": applied, "skipped": skipped}
+
     async def reopen(self, entry_id: str, reviewer: str, why: str = "",
                      may_read=None, may_review=None) -> Dict[str, Any]:
         """Take one finding's decision back so it can be decided again,
@@ -341,7 +381,7 @@ class Triage:
         batch = _batch_id("r")
         await self.s._record(entry, "reopen", reviewer, why or "decision reopened in triage",
                              before_front, before_text, batch, {"reopens": decision.get("batch")},
-                             clear=("disposition", "decision"))
+                             clear=("disposition", "decision", "later"))
         return {"reopened": entry_id, "batch": batch, "decision": decision,
                 "guidance_id": decision.get("guidance_id")}
 

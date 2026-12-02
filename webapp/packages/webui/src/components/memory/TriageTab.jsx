@@ -5,7 +5,8 @@
 // the repo's guidance digest for a person to accept each new version.
 //
 // A suggestion only fills the form in: nothing is decided until it is
-// recorded. Keys, with the list focused: j and k move, x ticks.
+// recorded. Later sets findings aside without deciding them. Keys, with the
+// list focused: j and k move, x ticks.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
@@ -34,6 +35,7 @@ import {
 const FILTERS = [
   { key: 'needs', label: 'Needs a decision' },
   { key: 'suggested', label: 'Has a suggestion' },
+  { key: 'later', label: 'Later' },
   { key: 'proposals', label: 'Proposals' },
   { key: 'decided', label: 'Decided' },
   { key: 'unlocated', label: 'Files not found' },
@@ -195,6 +197,8 @@ function ImportDecisions({ domain, run, onDone }) {
 
 // Findings per page: the server pages each list (GET /memory/{domain}/triage).
 const PAGE = 50;
+// Most findings one batch decision takes (the API's limit).
+const MAX_BATCH = 1000;
 
 function Pager({ offset, total, onChange }) {
   if (total <= PAGE) return null;
@@ -409,6 +413,38 @@ function Result({ result, onUndone }) {
   );
 }
 
+// Sets undecided findings aside in the Later list, or brings them back to
+// Needs. Not a decision: scans and Touchstone still see them undecided.
+export function LaterButton({ hits, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const back = hits.length > 0 && hits.every((h) => h.later);
+  const n = hits.length;
+  const what = `${n} ${n === 1 ? 'finding' : 'findings'}`;
+  return (
+    <Tooltip title={back
+      ? 'Back to Needs a decision.'
+      : 'Set aside to come back to. Not a decision: nothing is recorded as decided, and later scans and Touchstone still see it as undecided.'}>
+      <span>
+        <Button size="small" variant="outlined" disabled={busy || n === 0} sx={{ textTransform: 'none' }}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const out = await memoryService.later(hits.map((h) => h.id), !back);
+              const m = out.applied.length;
+              onDone({ ...out, batch: `later-${Date.now()}`,
+                message: back ? `Moved ${m} back to Needs a decision` : `Put ${m} in Later` });
+            } catch (e) {
+              onDone({ applied: [], skipped: [], batch: `later-${Date.now()}`, message: e.message });
+            }
+            setBusy(false);
+          }}>
+          {back ? `Back to Needs${n > 1 ? ` (${n})` : ''}` : `Later${n > 1 ? ` (${what})` : ''}`}
+        </Button>
+      </span>
+    </Tooltip>
+  );
+}
+
 // Takes one decision back, however old; the finding goes back to triage.
 // Guidance written with the decision stays: other findings may share it.
 export function ReopenButton({ id, onDone }) {
@@ -487,7 +523,17 @@ function FindingDetail({ hit, canReview, onDone }) {
           {canReview && <ReopenButton id={hit.id} onDone={() => onDone(null)} />}
         </Alert>
       ) : canReview && !hit.status ? (
-        <DispositionForm key={hit.id} hits={[hit]} suggestion={ev.suggested} onDone={onDone} />
+        <>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <LaterButton hits={[hit]} onDone={onDone} />
+            {hit.later && (
+              <Typography variant="caption" color="text.secondary">
+                In Later since {String(hit.later.at || '').slice(0, 10)}{hit.later.by && `, ${hit.later.by.replace(/^human:/, '')}`}
+              </Typography>
+            )}
+          </Box>
+          <DispositionForm key={hit.id} hits={[hit]} suggestion={ev.suggested} onDone={onDone} />
+        </>
       ) : null}
     </Paper>
   );
@@ -705,6 +751,8 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState(null);
   const [checked, setChecked] = useState(() => new Set());
+  // The rest of the list past this page, fetched by "Select all N".
+  const [more, setMore] = useState([]);
   const [result, setResult] = useState(null);
 
   const load = useCallback(async () => {
@@ -727,9 +775,34 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
   const shown = useMemo(() => data?.hits || [], [data]);
   useEffect(() => {
     setSelected((cur) => (shown.some((h) => h.id === cur) ? cur : shown[0]?.id || null));
+    setMore([]);
     setChecked((cur) => new Set([...cur].filter((id) => shown.some((h) => h.id === id))));
   }, [shown]);
   const pick = (next) => { setFilter(next); setOffset(0); };
+  const selectable = shown.filter((h) => !h.status);
+  const allOnPage = selectable.length > 0 && selectable.every((h) => checked.has(h.id));
+  const someOnPage = selectable.some((h) => checked.has(h.id));
+  const pageAll = (on) => setChecked((cur) => {
+    const next = new Set(cur);
+    selectable.forEach((h) => (on ? next.add(h.id) : next.delete(h.id)));
+    return next;
+  });
+  // Every finding in this list, page by page, up to what one batch takes.
+  const selectList = async () => {
+    try {
+      const all = [];
+      for (let at = 0; at < Math.min(data.total, MAX_BATCH); at += 200) {
+        const out = await memoryService.triage(domain, { view: filter, run, repo: repo || undefined, offset: at, limit: 200 });
+        all.push(...out.hits);
+        if (out.hits.length < 200) break;
+      }
+      const open = all.slice(0, MAX_BATCH).filter((h) => !h.status);
+      setMore(open.filter((h) => !shown.some((s) => s.id === h.id)));
+      setChecked(new Set(open.map((h) => h.id)));
+    } catch (e) {
+      setError(e.message);
+    }
+  };
 
   const done = async (out) => {
     setResult(out);
@@ -757,7 +830,7 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
 
   if (data === null) return <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress size={28} /></Box>;
   const current = shown.find((h) => h.id === selected);
-  const checkedHits = shown.filter((h) => checked.has(h.id));
+  const checkedHits = [...shown, ...more].filter((h) => checked.has(h.id));
   const counts = data.counts || {};
   const repos = data.repos || [];
   const empty = !(counts.needs || counts.proposals || counts.decided);
@@ -819,7 +892,25 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '5fr 7fr' }, gap: 2, alignItems: 'start' }}>
           <Stack spacing={1} ref={listRef} tabIndex={0} onKeyDown={onKeyDown} aria-label="Findings" sx={{ outline: 'none' }}>
             {canReview && filter !== 'decided' && (
-              <Typography variant="caption" sx={{ color: '#71717a' }}>j / k move · x select</Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                <FormControlLabel
+                  sx={{ ml: 0, mr: 0 }}
+                  control={(
+                    <Checkbox size="small" checked={allOnPage} indeterminate={someOnPage && !allOnPage}
+                      disabled={selectable.length === 0} onChange={() => pageAll(!allOnPage)} sx={{ p: 0.25, mr: 0.5 }} />
+                  )}
+                  label={<Typography variant="caption">{allOnPage ? 'Clear this page' : 'Select this page'}</Typography>}
+                />
+                {allOnPage && data.total > shown.length && checked.size < Math.min(data.total, MAX_BATCH) && (
+                  <Button size="small" sx={{ textTransform: 'none', py: 0 }} onClick={selectList}>
+                    Select all {Math.min(data.total, MAX_BATCH)}{data.total > MAX_BATCH ? ` of ${data.total}` : ''} in this list
+                  </Button>
+                )}
+                {checked.size > shown.length && (
+                  <Typography variant="caption" color="text.secondary">{checked.size} selected across pages</Typography>
+                )}
+                <Typography variant="caption" sx={{ color: '#71717a', ml: 'auto' }}>j / k move · x select</Typography>
+              </Box>
             )}
             {shown.length === 0 && (
               <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>Nothing here.</Typography>
@@ -838,7 +929,10 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
           <Box>
             {checkedHits.length > 1 ? (
               <Paper variant="outlined" sx={{ p: 2.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>{checkedHits.length} findings selected</Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{checkedHits.length} findings selected</Typography>
+                  <Box sx={{ ml: 'auto' }}><LaterButton hits={checkedHits} onDone={done} /></Box>
+                </Box>
                 <DispositionForm key={checkedHits.map((h) => h.id).join(',')} hits={checkedHits} batch onDone={done} />
               </Paper>
             ) : current ? (

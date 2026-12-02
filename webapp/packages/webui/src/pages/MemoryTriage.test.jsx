@@ -25,6 +25,7 @@ vi.mock('../services/memoryService', () => ({
     reopen: vi.fn(),
     triage: vi.fn(),
     importDecisions: vi.fn(),
+    later: vi.fn(),
   },
 }));
 
@@ -62,14 +63,14 @@ const PROP = {
 // a list, every list's count, and the repos.
 let ALL = [];
 const fakeTriage = (domain, { view = 'needs', repo, offset = 0, limit = 50 } = {}) => {
-  const lists = { needs: [], suggested: [], proposals: [], decided: [], unlocated: [] };
+  const lists = { needs: [], suggested: [], later: [], proposals: [], decided: [], unlocated: [] };
   ALL.filter((h) => !repo || h.origin.endsWith(repo)).forEach((h) => {
     const c = category(h);
     if (c === 'needs' || c === 'suggested') {
       lists.needs.push(h);
       if (c === 'suggested') lists.suggested.push(h);
       if (unlocated(h)) lists.unlocated.push(h);
-    } else if (c === 'proposals' || c === 'decided') lists[c].push(h);
+    } else if (c === 'later' || c === 'proposals' || c === 'decided') lists[c].push(h);
   });
   const chosen = lists[view];
   return Promise.resolve({
@@ -126,6 +127,49 @@ describe('Triage', () => {
     expect(within(list()).queryByText('Finding 0')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
     expect(await screen.findByText('1–50 of 120')).toBeInTheDocument();
+  });
+
+  it('selects a page, then the whole list, and sets them aside in Later', async () => {
+    ALL = Array.from({ length: 120 }, (_, i) => finding(`mem-t-${1000 + i}`, `Finding ${i}`, { finding: { global_id: `FINDING-${i}` } }));
+    page('/memories/tooling?tab=triage');
+    expect(await screen.findByText('1–50 of 120')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }));
+    expect(await screen.findByText('50 findings selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select all 120 in this list' }));
+    expect(await screen.findByText('120 findings selected')).toBeInTheDocument();
+    expect(memoryService.triage).toHaveBeenCalledWith('tooling', expect.objectContaining({ view: 'needs', offset: 0, limit: 200 }));
+    expect(screen.getByText('120 selected across pages')).toBeInTheDocument();
+    // The batch form decides all of them too.
+    expect(screen.getByRole('form', { name: 'Decide on 120 findings' })).toBeInTheDocument();
+
+    memoryService.later.mockResolvedValue({ later: true, applied: ALL.map((h) => h.id), skipped: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Later (120 findings)' }));
+    await waitFor(() => expect(memoryService.later).toHaveBeenCalledWith(ALL.map((h) => h.id), true));
+    expect(await screen.findByText('Put 120 in Later')).toBeInTheDocument();
+    // Clearing the page clears what is on it.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Clear this page' }));
+    expect(screen.queryByText(/findings selected/)).not.toBeInTheDocument();
+  });
+
+  it('sets one finding aside, and brings one back from Later', async () => {
+    ALL = [F35, finding('mem-t-020', 'Weak session id', { finding: { global_id: 'FINDING-020' } },
+      { later: { by: 'human:asf:akm', at: '2026-12-02T18:00:00Z' } }), PROP];
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    expect(await screen.findByRole('tab', { name: 'Needs a decision · 1' })).toBeInTheDocument();
+    memoryService.later.mockResolvedValue({ later: true, applied: ['mem-t-035'], skipped: [] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Later' }));
+    await waitFor(() => expect(memoryService.later).toHaveBeenCalledWith(['mem-t-035'], true));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Later · 1' }));
+    await waitFor(() => expect(memoryService.triage).toHaveBeenLastCalledWith('tooling', expect.objectContaining({ view: 'later' })));
+    expect(await screen.findByText('In Later since 2026-12-02, asf:akm')).toBeInTheDocument();
+    // Still decidable from Later.
+    expect(screen.getByRole('form', { name: 'Decide on this finding' })).toBeInTheDocument();
+    memoryService.later.mockResolvedValue({ later: false, applied: ['mem-t-020'], skipped: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Needs' }));
+    await waitFor(() => expect(memoryService.later).toHaveBeenCalledWith(['mem-t-020'], false));
+    expect(await screen.findByText('Moved 1 back to Needs a decision')).toBeInTheDocument();
   });
 
   it('counts the findings by what they need and shows the pipeline\'s evidence', async () => {
