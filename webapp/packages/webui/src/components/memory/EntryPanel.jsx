@@ -17,6 +17,35 @@ function Field({ label, children }) {
   );
 }
 
+// A memory entry an entry came from (guidance's findings, say): a link to
+// it, with its title and the report's finding id once it has loaded. One
+// you can't read stays its id.
+const MEM_ID = /^mem-[a-z0-9-]+-[a-z0-9]{8}$/;
+// Sources looked up by title at most; a batch decision can cite hundreds.
+const TITLED_SOURCES = 20;
+
+function finding(body) {
+  return (/^- Finding: (\S+)/m.exec(body || '') || [])[1];
+}
+
+function MemorySource({ id, lookUp }) {
+  const [entry, setEntry] = useState(null);
+  useEffect(() => {
+    if (!lookUp) return undefined;
+    let live = true;
+    memoryService.get(id).then((e) => { if (live) setEntry(e); }, () => {});
+    return () => { live = false; };
+  }, [id, lookUp]);
+  const f = entry?.frontmatter || {};
+  const label = f.title || f.summary;
+  const report = finding(entry?.body);
+  return (
+    <RouterLink to={`/memories/entries/${encodeURIComponent(id)}`} style={{ color: 'inherit', wordBreak: 'break-word' }}>
+      {label ? <>{report && `${report} · `}{label}</> : <code>{id}</code>}
+    </RouterLink>
+  );
+}
+
 // narrow: two columns, for a sidebar.
 export function Provenance({ front, narrow = false }) {
   return (
@@ -51,7 +80,11 @@ export function Provenance({ front, narrow = false }) {
       {front.source?.length > 0 && (
         <Box sx={{ gridColumn: '1 / -1' }}>
           <Field label="From">
-            {front.source.map((s) => <div key={s}><SourceLink source={s} /></div>)}
+            {front.source.map((s, i) => (
+              <div key={s}>
+                {MEM_ID.test(s) ? <MemorySource id={s} lookUp={i < TITLED_SOURCES} /> : <SourceLink source={s} />}
+              </div>
+            ))}
           </Field>
         </Box>
       )}
