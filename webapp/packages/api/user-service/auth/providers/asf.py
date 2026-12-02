@@ -87,7 +87,7 @@ class AsfProvider(AuthProvider):
             **(config.get("project_display_names") or {}),
         }
         # The pilot: projects whose committers and PMC members may sign in.
-        # Empty means site admins only.
+        # Empty means site admins only; "*", every project's.
         allowed = config.get("allowed_projects") or []
         if not isinstance(allowed, list):
             raise ValueError("asf: allowed_projects must be a list of project names")
@@ -203,7 +203,7 @@ class AsfProvider(AuthProvider):
         return self._memberships_from(snapshot, user_info.uid)
 
     def _in_pilot(self, project: str) -> bool:
-        return project in self.allowed_projects
+        return "*" in self.allowed_projects or project in self.allowed_projects
 
     @staticmethod
     def _site_admin(uid: str) -> bool:
@@ -266,7 +266,8 @@ class AsfProvider(AuthProvider):
           - site admin without memberships: allowed with site_admin=True
             (so ASF infra can still log in even if they're not on any PMC)
           - anyone else only as a committer or PMC member of a project in
-            ``allowed_projects`` (the pilot); none listed, nobody else
+            ``allowed_projects`` (the pilot; "*" is every project); none
+            listed, nobody else
         """
         # Re-query the banned group. We already did the full snapshot in
         # get_workspace_memberships, but we don't have the is_banned

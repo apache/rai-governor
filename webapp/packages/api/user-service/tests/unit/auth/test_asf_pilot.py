@@ -183,3 +183,18 @@ def test_oauth_reply_gives_projects_and_pmcs_and_logs_only_field_names(monkeypat
         who = asyncio.run(p.exchange_code("code", "https://x/cb"))
     assert who.claims == {"projects": ["tooling"], "pmcs": ["tooling"]}
     assert "secret_thing" in caplog.text and "do-not-log" not in caplog.text and "tn@apache.org" not in caplog.text
+
+
+def test_a_star_lets_in_every_projects_committers_with_all_their_projects():
+    ws, d = _login(_snap(committer={"httpd", "tomcat"}, pmc={"tomcat"}), allowed_projects=["*"])
+    assert isinstance(d, LoginAllow) and not d.site_admin
+    assert ws == {("project:httpd", "member"), ("project:tomcat", "admin")}
+    ws, d = _login(_snap(), claims={"projects": ["httpd"], "pmcs": []}, allowed_projects=["*"])
+    assert isinstance(d, LoginAllow) and ws == {("project:httpd", "member")}
+    # Still no one without a project, and no one banned.
+    _, d = _login(_snap(), allowed_projects=["*"])
+    assert isinstance(d, LoginDeny) and "not currently" in d.reason
+    _, d = _login(_snap(committer={"httpd"}, banned=True), allowed_projects=["*"])
+    assert isinstance(d, LoginDeny) and "suspended" in d.reason
+    out = _refresh(_snap(committer={"httpd"}), allowed_projects=["*"])
+    assert not out.refused and [m.workspace_id for m in out.memberships] == ["project:httpd"]
