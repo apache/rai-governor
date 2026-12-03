@@ -26,6 +26,21 @@ os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 from app_factory import create_app
 
 
+def _seed_llmao_models():
+    """llmao's models come from llmao at startup (config/llmao refresh());
+    tests take them from a copy of its /models.json instead."""
+    import json
+    import pathlib
+    from config.llmao import entry
+    from config.provider_config import PROVIDER_CONFIG
+    path = pathlib.Path(__file__).parent / "fixtures" / "llmao_models.json"
+    rows = json.loads(path.read_text())["models"]
+    PROVIDER_CONFIG["llmao"]["models"] = {r["model_name"]: entry(r) for r in rows}
+
+
+_seed_llmao_models()
+
+
 @pytest.fixture(autouse=True)
 def _fresh_rate_limits():
     """Rate-limit counters are process-wide; each test starts with none."""

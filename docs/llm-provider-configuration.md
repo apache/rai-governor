@@ -279,6 +279,10 @@ Example for local models:
 - No API key required (local deployment)
 - Model string format: `"ollama/model-name"`
 
+### llmao Configuration
+
+llmao's models (llm.apache.org) are not listed in Governor. At startup, and every `LLMAO_MODELS_REFRESH_SECONDS` (300), Governor asks the gateway's `/v1/models` which models its key reaches, and llmao's `/models.json` what each one is: its window, whether it thinks, whether it thinks by default, and the reasoning levels it accepts (`config/llmao/__init__.py`). A model llmao adds appears without a Governor change. `LLMAO_API_BASE` and `LLMAO_API_KEY` turn it on; `LLMAO_CATALOG_URL` overrides where the catalog is read. If llmao can't be asked, the models from the last ask stay.
+
 ## Adding a New Provider
 
 Follow these steps to add a new LLM provider:

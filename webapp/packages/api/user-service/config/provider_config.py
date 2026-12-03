@@ -48,7 +48,8 @@ PROVIDER_CONFIG = {
         "models": anthropic_1p_models,
     },
     # Self-hosted models behind llmao's gateway at llm.apache.org (vLLM per
-    # model, three today).
+    # model). Which models, and what each is, come from llmao: config/llmao
+    # refresh() fills "models" at startup and every few minutes.
     #
     # Routed as litellm's "openai" provider because the gateway is
     # OpenAI-compatible; api_base points at it and it routes by model_name to

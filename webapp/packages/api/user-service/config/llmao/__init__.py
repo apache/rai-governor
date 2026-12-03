@@ -1,152 +1,56 @@
-"""Self-hosted models served by llmao (vLLM behind litellm).
+"""Models served by llmao, read from llmao itself.
 
-Context windows here are the vLLM SERVING limit (--max-model-len), NOT the
-architectural maximum the model cards or llmao's own catalog advertise. The
-serving limit is what actually rejects a request, and get_context_window()
-feeds the agents' batch-sizing math directly -- so an aspirational number here
-produces batches that vLLM refuses (or worse, hangs on) at request time.
+llmao (https://llm.apache.org, apache/tooling-llmao) says what each model is
+in its models.yaml and serves the public part at /models.json: the context
+window every deployment honours, whether it thinks, whether it thinks by
+default, and the reasoning levels it accepts. The gateway's /v1/models says
+which models this deployment's key can reach. Governor joins the two
+(refresh(), at startup and every LLMAO_MODELS_REFRESH_SECONDS) and keeps no
+table of its own: a model llmao adds appears here, and one it drops goes.
 
-CRITICAL -- max-model-len must stay <= the vLLM KV cache size, or requests
-HANG instead of erroring. This is the single most important rule in this file.
-The KV cache holds a fixed number of tokens (measured, not configured). If
---max-model-len is set ABOVE that, a prompt sized between the cache size and
-max-model-len is accepted by vLLM and then hangs forever -- no error, no
-timeout, the engine just never schedules it. Real batches land in that dead
-zone; small probes do not, which makes it look intermittent and network-like.
-It is neither. Keep max-model-len at or below the KV cache token count.
+What stays here is how Governor talks to these models, which no catalog says:
 
-As of 2026-09-16 there are THREE models on three hosts, all reached through
-llmao's gateway at https://llm.apache.org/v1 (not a box, not the proxy port):
+REASONING IS THE CALLER'S DECISION, EVERY TIME. LiteLLM drops the extra keys
+llmao's catalog puts in litellm_params at /model/new, so there is no
+server-side default to rely on, and models that think by default (Qwen) spend
+the whole budget thinking and return no content. So reasoning_effort is
+declared in every model's parameters with default 'disable', and the gate in
+llm_service.py translates it into chat_template_kwargs.enable_thinking.
+reasoning_effort itself is never sent (supports_effort False): Qwen3.8 27B
+accepts only xhigh, medium and low and 400s on "high". A model that grades
+its reasoning (reasoning_effort_levels in the catalog) offers those levels,
+sent inside chat_template_kwargs; turning thinking on without one runs at the
+model's default, which for Qwen3.8 27B is xhigh, its maximum.
 
-    GEMMA -- A100 SXM4 80GB, Vast Secure (google/gemma-4-26B-A4B-it, BF16)
-      vLLM                     : 0.25.1
-      --max-model-len          : 131,072
-      KV cache                 : 434,195 tokens -- above max-model-len, so
-                                 the hang condition above cannot be reached
-      --gpu-memory-utilization : 0.90
-      --kv-cache-dtype         : NOT AVAILABLE. Ampere is compute capability
-                                 8.0 and native FP8 requires SM89+; vLLM
-                                 refuses at startup. This is why Gemma has
-                                 half the cache of a smaller card.
-      --max-num-batched-tokens : 16384
-      --reasoning-parser       : gemma4
-      measured                 : ~128 tok/s sustained on long generations,
-                                 ~60 on short ones. Reaches ~4 concurrent
-                                 before queueing -- the weakest of the three
-                                 under load, and that is the card, not config.
+TEMPERATURE 0.0 WITH THINKING LOOPS, so every model that thinks declares
+requires_nonzero_temperature_with_thinking and llm_service drops an explicit
+0.0 when thinking is on.
 
-    QWEN 27B -- RTX PRO 6000 96GB, RunPod Secure Cloud (Qwen3.8-27B-FP8)
-      vLLM                     : 0.25.1
-      --max-model-len          : 131,072  (native max is 262,144; served at
-                                 half because the cache is otherwise spent on
-                                 fewer, longer requests -- ~13x concurrency
-                                 against ~6.5x)
-      KV cache                 : 1,750,539 tokens
-      --gpu-memory-utilization : 0.95
-      --kv-cache-dtype         : fp8
-      --max-num-batched-tokens : 16384
-      --reasoning-parser       : qwen3
-      measured                 : ~46 tok/s single-stream, 20+ concurrent
-                                 under load. Best of the three under
-                                 concurrency; slowest per request.
-
-    QWEN 8B -- RTX 4090 24GB, RunPod Secure Cloud (Qwen/Qwen3-8B-FP8)
-      vLLM                     : 0.25.1
-      --max-model-len          : 40,960  (Qwen3-8B's max_position_embeddings;
-                                 NOT raisable -- vLLM refuses at startup, and
-                                 VLLM_ALLOW_LONG_MAX_MODEL_LEN produces NaN on
-                                 this RoPE model)
-      KV cache                 : 160,288 tokens
-      --max-num-batched-tokens : 4096 -- NOT the 16384 the bigger boxes use.
-                                 That value scales with the card's headroom,
-                                 not the model: 16384 OOM'd this 24GB card
-                                 during an FP8 matmul at 4 concurrent 16k
-                                 prompts and killed EngineCore outright. vLLM
-                                 does not degrade on OOM, it dies.
-      --reasoning-parser       : qwen3
-      measured                 : ~54 tok/s
-
-THINKING DEFAULTS DIFFER BETWEEN THESE MODELS, and it is not guessable.
-Measured through the gateway, same prompt ("what is 17 x 23"), no kwarg sent:
-
-    gemma4-26b   ->     0 chars of reasoning   (thinks only when ASKED)
-    qwen3.8-27b  ->   ~110 chars               (thinks by DEFAULT)
-    qwen3-8b     -> 3,481 chars                (thinks by DEFAULT, heavily)
-
-The 8B's number is not a typo and it is the important one. At default
-settings that model spent its entire token budget reasoning and returned NO
-CONTENT AT ALL -- streaming showed 400 chunks carrying zero usable output. It
-is the fast tier and it is unusable with reasoning on. A LIGHT tier that
-leaves reasoning unset gets nothing back.
-
-THERE IS NO SERVER-SIDE DEFAULT TO RELY ON. llmao's catalog can carry extra
-keys in litellm_params, and LiteLLM accepts them at /model/new with a 200 --
-and then silently drops everything it does not recognise. /model/info reads
-back with only `model` and `api_base`. Both a reasoning_effort and a
-chat_template_kwargs default were set there and neither reached the route.
-
-So the caller decides, every time. That is why reasoning_effort is declared
-in _params below: without it the gate in llm_service.py falls back to
-'disable' and no tier can ever turn reasoning ON. With it, a tier chooses.
-
-A genuine server-side default would have to come from vLLM's own launch
-arguments, not from LiteLLM's route table.
-
-REASONING_EFFORT IS NOT SENT TO THESE MODELS and must not be. The gate in
-llm_service.py translates reasoning_effort into chat_template_kwargs
-.enable_thinking for any provider declaring api_base_env_var, so OpenAI's
-scale never reaches vLLM. That matters: qwen3.8-27b accepts only xhigh,
-medium and low, and 400s on "high" -- which is what several clients send by
-default. Keep supports_effort False on all three so the translation stays the
-only path.
-
-OUTPUT SHARES THE WINDOW WITH INPUT. max_tokens is an output reservation
-inside max-model-len, so input_tokens + max_tokens must stay under it. A
-request whose input + max_tokens exceeds the serving limit gets a clean 400.
-The values below are therefore the INPUT budget only, set below the serving
-limit to leave room for output:
-
-    _CONTEXT (input) + max_tokens (output) + margin  <=  --max-model-len
-
-If a serving --max-model-len changes, change the matching constant here
-(minus the output reservation). They must move together, and the mapping is
-NOT one-to-one -- it is bounded by the max_tokens ceiling in _params, not by
-any single tier's default. Do not reintroduce a single shared constant across
-models.
-
-Both llmao's proxy and gofannon run litellm with drop_params=True, so a param
-neither layer recognises is silently discarded -- a thinking-disable that does
-not land fails quietly, not loudly. Re-probe after any serving change rather
-than assuming.
+OUTPUT SHARES THE WINDOW WITH INPUT. A model's context_window here is the
+INPUT budget (_sizes): the catalog's window, less the largest output a call
+may ask for (the max_tokens ceiling), less a margin for token-count error.
+The catalog's window is llmao's contract, so it is the serving limit, not
+the model card's maximum.
 
 WHEN PROBING, READ THE RIGHT FIELD. litellm returns reasoning as
 `reasoning_content`, and duplicates it under
 `provider_specific_fields.reasoning`. Reading `message.reasoning` reports
-zero every time and looks exactly like a successfully disabled model. An
-llmao bug was filed on that mistake against a proxy that was working
-correctly. Check all three names.
+zero every time and looks exactly like a successfully disabled model.
 """
 
-# vLLM serving limits, per model. These are NOT interchangeable, and each is
-# the INPUT budget (serving --max-model-len minus that tier's output
-# reservation), NOT the raw --max-model-len. See the module docstring.
-#
-# Gemma serves 131,072. Minus the 32,768 max_tokens ceiling below leaves
-# 98,304; 97,000 keeps ~1,300 tokens of margin at that ceiling.
-_GEMMA_CONTEXT = 97000
+from __future__ import annotations
 
-# Qwen3.8-27B serves 131,072 as well, and takes the same 32,768 ceiling, so
-# the arithmetic is identical. Kept as a separate constant deliberately: the
-# two models are on different hosts with different cards, and a shared
-# constant would couple them the next time one is re-served at a different
-# window.
-_QWEN27_CONTEXT = 97000
+import logging
+import os
+import threading
+from typing import Any, Dict, Optional
 
-# Qwen3-8B serves 40,960 (its max_position_embeddings). Subtracting the 8,192
-# max_tokens ceiling below leaves 32,768 of input budget with ~0 slack, so
-# this is set at 30,000 to keep a real margin. 40,960 is a hard architectural
-# ceiling and will not rise.
-_QWEN8_CONTEXT = 30000
+import httpx
+
+logger = logging.getLogger(__name__)
+
+# Reasoning levels in rising order, for the choices a model offers.
+_LEVEL_ORDER = ("minimal", "low", "medium", "high", "xhigh")
 
 
 def _params(window, default_max_tokens, thinking_levels=()):
@@ -222,134 +126,117 @@ def _params(window, default_max_tokens, thinking_levels=()):
     }
 
 
-# The key below is the model name that ends up in the JSON body sent to
-# LLMAO_API_BASE. llm_service.py builds f"{litellm_provider_prefix}/{model}"
-# -> "openai/gemma4-26b", and the litellm SDK strips the "openai/" provider
-# prefix client-side before the request goes out, so the endpoint receives the
-# bare key.
-#
-# These bare names are what llmao's gateway advertises. Confirm against the
-# endpoint rather than assuming, since the SDK's prefix handling is version
-# dependent:
-#
-#   curl -sS "$LLMAO_API_BASE/models" -H "Authorization: Bearer $LLMAO_API_KEY"
-#
-# (llmao routes internally with a hosted_vllm/ prefix rather than openai/,
-# because litellm's openai provider translates /v1/messages to vLLM's
-# /v1/responses and breaks Anthropic-shaped tool calls. That is internal to
-# llmao and does not change what we send here.)
-models = {
-    # Gemma 4 26B-A4B (MoE, ~4B active) -- general/MEDIUM tier and the default
-    # for interactive work. Reasoning off by default means tokens start
-    # immediately, which is why this is the model that works with agents: a
-    # reasoning model emits nothing for a minute while it thinks, and
-    # impatient clients abandon the stream and retry.
-    "gemma4-26b": {
-        # No thinking_levels: measured at low/medium/xhigh on a 38k audit
-        # prompt and it ignores them -- 28-32s and ~2,500-3,000c of content at
-        # every setting. enable_thinking on/off is the only control that does
-        # anything here.
-        "returns_thoughts": False,
+def _sizes(window: int):
+    """(input budget, max_tokens ceiling, default max_tokens) for a served window.
+
+    The ceiling is 32k on a large window: a lower one silently truncates long
+    structured output, and the binding term is the input it takes away. On a
+    small window it is a fifth of it. The margin covers token-count error.
+    For 131,072 that is 96,000 of input; for 40,960, 30,000.
+    """
+    ceiling = 32768 if window >= 65536 else max(1, window // 5)
+    margin = 2048 if window >= 32768 else window // 16
+    budget = window - ceiling - margin
+    if budget >= 10000:
+        budget -= budget % 1000
+    default = 16384 if window >= 65536 else max(1, ceiling // 4)
+    return max(1, budget), ceiling, default
+
+
+def _levels(row: Dict[str, Any]):
+    got = [str(x) for x in (row.get("reasoning_effort_levels") or [])]
+    return sorted(got, key=lambda x: (_LEVEL_ORDER.index(x) if x in _LEVEL_ORDER else len(_LEVEL_ORDER), x))
+
+
+def entry(row: Dict[str, Any], served_window: Optional[int] = None) -> Dict[str, Any]:
+    """Governor's config for one llmao model, from its catalog row.
+
+    ``served_window``: what the gateway's /v1/models reports; the smaller of
+    it and the catalog's window counts. A model the catalog doesn't describe
+    is treated as thinking by default, so calls send enable_thinking=false.
+    """
+    window = int(row.get("context_window") or 0) or int(served_window or 0) or 8192
+    if served_window:
+        window = min(window, int(served_window))
+    budget, ceiling, default = _sizes(window)
+    thinks = bool(row.get("supports_thinking", True))
+    levels = _levels(row)
+    cfg: Dict[str, Any] = {
+        "returns_thoughts": bool(row.get("thinks_by_default", True)),
         "supports_effort": False,
-        "supports_thinking": True,
-        # temperature 0.0 + thinking -> repetition loops in the thinking
-        # block. llm_service drops an explicit 0.0 so the model default applies.
-        "requires_nonzero_temperature_with_thinking": True,
-        "context_window": _GEMMA_CONTEXT,
-        # max_tokens ceiling is deliberately NOT the full serving window.
-        #
-        # (1) Output is reserved out of the SAME window as the input, so a
-        #     ceiling equal to the window makes it easy for batch-sizing math
-        #     to request more output than the prompt leaves room for -- the
-        #     input+output>window 400 this pipeline already hit once.
-        # (2) A runaway generation holds KV cache that other in-flight
-        #     requests are competing for.
-        #
-        # 32k rather than something tighter because the failure modes are not
-        # symmetric: a too-HIGH ceiling risks a hypothetical runaway request,
-        # while a too-LOW one silently TRUNCATES long structured output -- a
-        # consolidation emitting 20-30k of merged JSON would come back
-        # unparseable, and that reads as a model-quality problem rather than a
-        # config limit.
-        #
-        # THIS VALUE IS THE BINDING TERM FOR _GEMMA_CONTEXT. Raising it here
-        # SHRINKS the usable input window. The two move together.
-        "parameters": _params(32768, 16384),
-    },
-    # Qwen3.8 27B FP8 -- capable/HEAVY tier. Dense 27B, hybrid GatedDeltaNet
-    # plus periodic full attention. Multimodal.
-    #
-    # Best of the three under concurrent load and the slowest per request.
-    # Markedly more verbose than Gemma: 15,561 tokens on a code-generation
-    # task Gemma finished in 5,277, so a ceiling that is generous for Gemma
-    # can still truncate this model.
-    "qwen3.8-27b": {
-        # vLLM's qwen3 reasoning parser splits thinking out of content, so a
-        # caller that leaves reasoning unset gets an answer with the thinking
-        # already removed -- but the tokens were still SPENT producing it.
-        "returns_thoughts": True,
-        # False so the gate translates to enable_thinking rather than sending
-        # OpenAI's scale. This model rejects "high" outright; see the
-        # docstring.
-        "supports_effort": False,
-        # True so the gate fires and enable_thinking is SENT. Matters in the
-        # false direction: this model reasons by default.
-        "supports_thinking": True,
-        # temperature 0.0 + thinking -> repetition loops in the thinking
-        # block. llm_service drops an explicit 0.0 so the model default applies.
-        "requires_nonzero_temperature_with_thinking": True,
-        # Graded reasoning, sent inside chat_template_kwargs alongside
-        # enable_thinking. THE DEFAULT IS XHIGH -- this model's maximum -- so
-        # a call that turns thinking on without naming a level asks for
-        # maximum deliberation, and that is what the pipeline has been doing.
-        #
-        # Measured, 38k audit prompt, 8,000 budget, three repeats, medians:
-        #
-        #     low      58s    3,726c thinking    6,438c content
-        #     medium   78s    4,192c thinking    9,397c content
-        #     xhigh   147s   23,110c thinking    4,976c content
-        #
-        # xhigh costs 1.9x the wall time to produce HALF the answer -- it
-        # spends the budget reasoning rather than answering. medium is the
-        # setting for analysis; low for latency-sensitive work.
-        #
-        # Requires llm_service to send the level: the gate collapses any
-        # non-'disable' value into enable_thinking=true and drops the level
-        # unless it checks thinking_levels. Without that change this
-        # declaration is inert.
-        "thinking_levels": ["low", "medium", "xhigh"],
-        "context_window": _QWEN27_CONTEXT,
-        "parameters": _params(32768, 16384, ["low", "medium", "xhigh"]),
-    },
-    # Qwen3 8B FP8 -- fast/LIGHT tier.
-    "qwen3-8b": {
-        "returns_thoughts": True,
-        # Binary on/off only. vLLM's enable_thinking is a boolean; there is no
-        # graded scale underneath it, and offering low/medium/high would imply
-        # gradation this transport cannot express.
-        "supports_effort": False,
-        # True so llm_service's gate fires and enable_thinking is SENT.
-        #
-        # This is the model where it matters most. At default settings it
-        # spends the entire budget reasoning and returns NO CONTENT -- 3,481
-        # characters of thinking for "what is 17 x 23". A LIGHT tier MUST send
-        # enable_thinking=false, which only happens when this is True and the
-        # tier's reasoning_effort is 'disable' or omitted.
-        "supports_thinking": True,
-        # temperature 0.0 + thinking -> repetition loops in the thinking
-        # block. llm_service drops an explicit 0.0 so the model default applies.
-        "requires_nonzero_temperature_with_thinking": True,
-        "context_window": _QWEN8_CONTEXT,
-        # Ceiling 8,192 rather than the 32k the bigger models get. Two
-        # reasons, and the first is binding: 40,960 serving minus this ceiling
-        # leaves 32,768 for input, and _QWEN8_CONTEXT is 30,000 -- a bigger
-        # ceiling eats the input budget on a model with a quarter of Gemma's
-        # window.
-        #
-        # Second, the default of 2,048 is deliberately well above a one-line
-        # answer. Thinking consumes the SAME budget as the response, so a
-        # LIGHT-tier default sized for the answer alone returns content=None
-        # whenever reasoning is on.
-        "parameters": _params(8192, 2048),
-    },
-}
+        "supports_thinking": thinks,
+        "context_window": budget,
+        "parameters": _params(ceiling, default, levels),
+    }
+    if thinks:
+        cfg["requires_nonzero_temperature_with_thinking"] = True
+    if levels:
+        cfg["thinking_levels"] = levels
+    return cfg
+
+
+def _urls():
+    base = (os.getenv("LLMAO_API_BASE") or "").rstrip("/")
+    root = base[:-3] if base.endswith("/v1") else base
+    return base, os.getenv("LLMAO_CATALOG_URL") or f"{root}/models.json"
+
+
+# The last catalog read, kept when a later read fails: /v1/models can answer
+# while the portal that serves /models.json is restarting.
+_last_rows: Dict[str, Dict[str, Any]] = {}
+_lock = threading.Lock()
+
+
+def fetch(transport: Optional[httpx.BaseTransport] = None) -> Optional[Dict[str, Dict[str, Any]]]:
+    """The llmao models this deployment's key can reach, as Governor entries.
+
+    None when the gateway can't be asked (not configured, or /v1/models
+    failed): keep what there is.
+    """
+    base, catalog_url = _urls()
+    key = os.getenv("LLMAO_API_KEY")
+    if not base or not key:
+        return None
+    with httpx.Client(transport=transport, timeout=10.0) as client:
+        try:
+            r = client.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"})
+            r.raise_for_status()
+            served = {m["id"]: m.get("max_input_tokens") for m in r.json().get("data") or [] if m.get("id")}
+        except Exception as e:
+            logger.warning("llmao: could not list models at %s/models: %s", base, e)
+            return None
+        try:
+            c = client.get(catalog_url)
+            c.raise_for_status()
+            rows = {str(m["model_name"]): m for m in c.json().get("models") or [] if m.get("model_name")}
+            with _lock:
+                _last_rows.clear()
+                _last_rows.update(rows)
+        except Exception as e:
+            with _lock:
+                rows = dict(_last_rows)
+            logger.warning("llmao: could not read the catalog at %s (%s); %s", catalog_url, e,
+                           "using the last one read" if rows else "models get safe defaults")
+    missing = sorted(set(served) - set(rows))
+    if missing and rows:
+        logger.warning("llmao: not in the catalog, given safe defaults: %s", ", ".join(missing))
+    return {name: entry(rows.get(name, {}), served_window) for name, served_window in sorted(served.items())}
+
+
+def refresh(provider: Dict[str, Any], transport: Optional[httpx.BaseTransport] = None) -> bool:
+    """Replace provider["models"] with what llmao says now. False, and the
+    models kept as they were, when llmao couldn't be asked. One assignment,
+    so a reader never sees a half-built dict."""
+    try:
+        got = fetch(transport)
+    except Exception as e:  # never let a refresh take the app down
+        logger.warning("llmao: model refresh failed: %s", e)
+        return False
+    if got is None:
+        return False
+    provider["models"] = got
+    return True
+
+
+# Filled by refresh(); empty until llmao has been asked.
+models: Dict[str, Dict[str, Any]] = {}

@@ -195,13 +195,42 @@ async def lifespan(app: FastAPI):
                 )
             await asyncio.sleep(3600.0 + random.uniform(-300.0, 300.0))
 
+    async def _llmao_models():
+        # llmao's models and what each is (config/llmao): asked at startup,
+        # then every LLMAO_MODELS_REFRESH_SECONDS. A failed ask keeps what
+        # there is; only a deployment with llmao configured asks at all.
+        from config.llmao import refresh
+        from config.provider_config import PROVIDER_CONFIG
+        every = float(os.getenv("LLMAO_MODELS_REFRESH_SECONDS", "300"))
+        while True:
+            try:
+                await asyncio.sleep(every)
+                await asyncio.to_thread(refresh, PROVIDER_CONFIG["llmao"])
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.log("llmao_models_error", f"llmao model refresh failed: {exc}", level="WARNING")
+
     await asyncio.to_thread(get_run_registry().heartbeat)
+    llmao_on = bool(os.getenv("LLMAO_API_BASE") and os.getenv("LLMAO_API_KEY"))
+    if llmao_on:
+        from config.llmao import refresh
+        from config.provider_config import PROVIDER_CONFIG
+        try:
+            got = await asyncio.wait_for(asyncio.to_thread(refresh, PROVIDER_CONFIG["llmao"]), 30.0)
+        except Exception:
+            got = False
+        logger.log("llmao_models", (f"llmao models: {', '.join(PROVIDER_CONFIG['llmao']['models'])}" if got
+                                    else "llmao models: could not ask llmao at startup; retrying"),
+                   level="INFO" if got else "WARNING")
     poller_task = asyncio.create_task(_stop_poller())
     evictor_task = asyncio.create_task(_evictor())
     heartbeat_task = asyncio.create_task(_heartbeat())
     sweeper_task = asyncio.create_task(_orphan_sweeper())
     checkpoint_task = asyncio.create_task(_event_checkpointer())
     background = (poller_task, evictor_task, heartbeat_task, sweeper_task, checkpoint_task)
+    if llmao_on:
+        background += (asyncio.create_task(_llmao_models()),)
     from auth import get_registry
     if get_registry().has_any():
         background += (asyncio.create_task(_session_sweeper()),)

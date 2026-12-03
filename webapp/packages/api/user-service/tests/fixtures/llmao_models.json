@@ -1,0 +1,91 @@
+{
+ "models": [
+  {
+   "model_name": "gemma4-26b",
+   "display_name": "Gemma 4 26B-A4B",
+   "good_for": "General work, images, and agents that use tools (Claude Code). The default when unsure.",
+   "context_window": 131072,
+   "modality": "text+vision",
+   "supports_thinking": true,
+   "thinks_by_default": false,
+   "license": "Apache-2.0",
+   "openness": "open-weight"
+  },
+  {
+   "model_name": "qwen3.8-27b",
+   "display_name": "Qwen3.8 27B",
+   "good_for": "Harder reasoning, code, and images. Wordy and slow to start answering, so not for interactive agents.",
+   "context_window": 131072,
+   "modality": "text+vision",
+   "supports_thinking": true,
+   "thinks_by_default": true,
+   "reasoning_effort_levels": [
+    "xhigh",
+    "medium",
+    "low"
+   ],
+   "license": "Apache-2.0",
+   "openness": "open-weight"
+  },
+  {
+   "model_name": "qwen3.8-27b-int4",
+   "display_name": "Qwen3.8 27B INT4",
+   "good_for": "The same as Qwen3.8 27B, on smaller cards: harder reasoning, code, and images. Slow to start answering.",
+   "context_window": 131072,
+   "modality": "text+vision",
+   "supports_thinking": true,
+   "thinks_by_default": true,
+   "reasoning_effort_levels": [
+    "xhigh",
+    "medium",
+    "low"
+   ],
+   "license": "Apache-2.0",
+   "openness": "open-weight"
+  },
+  {
+   "model_name": "qwen3-8b",
+   "display_name": "Qwen3 8B",
+   "good_for": "Simple questions, quick edits, classification and other routine calls. Fast and cheap.",
+   "context_window": 40960,
+   "modality": "text",
+   "supports_thinking": true,
+   "thinks_by_default": true,
+   "license": "Apache-2.0",
+   "openness": "open-weight"
+  },
+  {
+   "model_name": "qwen3-8b-bf16",
+   "display_name": "Qwen3 8B BF16",
+   "good_for": "The same as Qwen3 8B: simple questions, quick edits and routine calls. Fast and cheap.",
+   "context_window": 40960,
+   "modality": "text",
+   "supports_thinking": true,
+   "thinks_by_default": true,
+   "license": "Apache-2.0",
+   "openness": "open-weight"
+  },
+  {
+   "model_name": "qwen3.5-9b",
+   "display_name": "Qwen3.5 9B",
+   "good_for": "Routine calls with images, at a step up from Qwen3 8B in reasoning and code.",
+   "context_window": 131072,
+   "modality": "text+vision",
+   "supports_thinking": true,
+   "thinks_by_default": true,
+   "license": "Apache-2.0",
+   "openness": "open-weight"
+  },
+  {
+   "model_name": "trashpanda-110m-apache",
+   "display_name": "trashpanda 110M (Apache code)",
+   "good_for": "Completing Java code and writing a method body from its Javadoc. Continues text; doesn't follow instructions or chat.",
+   "context_window": 512,
+   "modality": "text",
+   "supports_thinking": false,
+   "thinks_by_default": false,
+   "license": "Apache-2.0",
+   "openness": "open source: weights, training code and training data"
+  }
+ ]
+}
