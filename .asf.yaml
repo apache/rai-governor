@@ -18,8 +18,12 @@ github:
     comment_issue: "Re: [I] {title} ({repository})"
     close_issue: "Re: [I] {title} ({repository})"
     catchall: "[GH] {title} ({repository})"
+  # No reviews required: committers push. Both branches refuse force-pushes
+  # and deletion; production is what governor.apache.org deploys, so pushing
+  # main to it is the deploy (git push origin main:production).
   protected_branches:
     main: {}
+    production: {}
   # Docs site: built by .github/workflows/build-site.yml, served from gh-pages.
   ghp_branch: gh-pages
   ghp_path: /
