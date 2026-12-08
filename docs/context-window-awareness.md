@@ -117,6 +117,17 @@ ctx = get_context_window("openai", "gpt-4.1")             # 1047576
 ctx = get_context_window("unknown", "unknown")             # 128000 (safe default)
 ```
 
+### `get_input_budget(provider, model, max_tokens=None)`
+
+The input limit for one call that asks for `max_tokens` of output (default: the model's). For llmao's models, whose `context_window` already reserves the largest output any call may ask for, it is the served window less the call's `max_tokens` and a margin for token-count error. Other models return `get_context_window()`. A user's LLM settings that replace `max_tokens` are applied first, as `call_llm` applies them.
+
+```python
+get_input_budget("llmao", "qwen3.8-27b", max_tokens=16384)  # 131072 - 16384 - 2048 = 112640
+get_input_budget("llmao", "qwen3-8b", max_tokens=8192)      # 40960 - 8192 - 2048 = 30720
+```
+
+The output reserve and the margin are already out: size the prompt to this number, not a fraction of it.
+
 ### `count_tokens(text, provider, model)` / `count_message_tokens(messages, provider, model)`
 
 Exact token counting via litellm's tokenizer. Also available in the agent sandbox. Use these instead of character-based estimation (`len(text)/N` undercounts by 30–50% for code).

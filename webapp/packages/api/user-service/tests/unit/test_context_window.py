@@ -420,3 +420,64 @@ async def run(input_dict, tools):
             code, {}, {}, [], db_service
         )
         assert result == {"outputText": "128000"}
+
+# ---------------------------------------------------------------------------
+# 7. get_input_budget(): the input limit for one call, given its max_tokens
+# ---------------------------------------------------------------------------
+
+class TestInputBudget:
+    """llmao's context_window reserves the largest output any call may ask
+    for; get_input_budget reserves only what the call asks for."""
+
+    LLMAO = {
+        "served_window": 131072, "token_margin": 2048, "context_window": 96000,
+        "parameters": {"max_tokens": {"default": 16384, "max": 32768}},
+    }
+
+    def test_reserves_the_calls_own_output(self):
+        f = dependencies_module.input_budget
+        assert f(self.LLMAO, 16384) == 131072 - 16384 - 2048
+        assert f(self.LLMAO, 32768) == 131072 - 32768 - 2048
+        assert f(self.LLMAO) == 131072 - 16384 - 2048  # the model's default
+
+    def test_output_is_held_to_the_models_ceiling(self):
+        assert dependencies_module.input_budget(self.LLMAO, 100000) == 131072 - 32768 - 2048
+
+    def test_other_models_keep_their_context_window(self):
+        f = dependencies_module.input_budget
+        assert f({"context_window": 200000}, 16384) == 200000
+        assert f({}, 16384) == 128000
+
+    @pytest.mark.asyncio
+    async def test_agent_code_sizes_a_call_by_its_max_tokens(self, monkeypatch):
+        async def _fail(*args, **kwargs):
+            raise AssertionError("Unexpected call_llm call")
+        monkeypatch.setattr(dependencies_module, "call_llm", _fail)
+        code = """
+async def run(input_dict, tools):
+    return {"outputText": "%d %d %d" % (
+        get_input_budget("llmao", "qwen3.8-27b", max_tokens=16384),
+        get_input_budget("llmao", "qwen3-8b", max_tokens=8192),
+        get_input_budget("bedrock", "us.anthropic.claude-opus-4-5-20251101-v1:0", max_tokens=16384))}
+"""
+        result, _ops = await dependencies_module._execute_agent_code(code, {}, {}, [], Mock())
+        assert result == {"outputText": "112640 30720 200000"}
+
+    @pytest.mark.asyncio
+    async def test_a_users_max_tokens_setting_counts(self, monkeypatch):
+        """call_llm sends the user's max_tokens in place of the agent's, so the
+        budget is sized by it."""
+        from models.agent import LlmSettings
+        monkeypatch.delenv("ASVS_IGNORE_LLM_SETTINGS", raising=False)
+        monkeypatch.delenv("GOFANNON_IGNORE_LLM_SETTINGS", raising=False)
+        async def _fail(*args, **kwargs):
+            raise AssertionError("Unexpected call_llm call")
+        monkeypatch.setattr(dependencies_module, "call_llm", _fail)
+        settings = LlmSettings(per_model={"llmao/qwen3.8-27b": {"max_tokens": 32768}})
+        code = """
+async def run(input_dict, tools):
+    return {"outputText": str(get_input_budget("llmao", "qwen3.8-27b", max_tokens=8192))}
+"""
+        result, _ops = await dependencies_module._execute_agent_code(
+            code, {}, {}, [], Mock(), llm_settings=settings)
+        assert result == {"outputText": str(131072 - 32768 - 2048)}

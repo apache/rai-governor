@@ -30,7 +30,8 @@ OUTPUT SHARES THE WINDOW WITH INPUT. A model's context_window here is the
 INPUT budget (_sizes): the catalog's window, less the largest output a call
 may ask for (the max_tokens ceiling), less a margin for token-count error.
 The catalog's window is llmao's contract, so it is the serving limit, not
-the model card's maximum.
+the model card's maximum. served_window and token_margin are kept too, so
+get_input_budget() can size a call by the max_tokens it actually sends.
 
 WHEN PROBING, READ THE RIGHT FIELD. litellm returns reasoning as
 `reasoning_content`, and duplicates it under
@@ -126,6 +127,12 @@ def _params(window, default_max_tokens, thinking_levels=()):
     }
 
 
+def _margin(window: int) -> int:
+    """Tokens kept back for token-count error: litellm counts llmao's models
+    with OpenAI's tokenizer, not theirs."""
+    return 2048 if window >= 32768 else window // 16
+
+
 def _sizes(window: int):
     """(input budget, max_tokens ceiling, default max_tokens) for a served window.
 
@@ -135,7 +142,7 @@ def _sizes(window: int):
     For 131,072 that is 96,000 of input; for 40,960, 30,000.
     """
     ceiling = 32768 if window >= 65536 else max(1, window // 5)
-    margin = 2048 if window >= 32768 else window // 16
+    margin = _margin(window)
     budget = window - ceiling - margin
     if budget >= 10000:
         budget -= budget % 1000
@@ -166,6 +173,11 @@ def entry(row: Dict[str, Any], served_window: Optional[int] = None) -> Dict[str,
         "supports_effort": False,
         "supports_thinking": thinks,
         "context_window": budget,
+        # For get_input_budget(): the window llmao serves and the margin, so
+        # a call's input can be sized from the output it actually asks for
+        # rather than the largest any call may.
+        "served_window": window,
+        "token_margin": _margin(window),
         "parameters": _params(ceiling, default, levels),
     }
     if thinks:

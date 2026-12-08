@@ -99,6 +99,8 @@ ctx = get_context_window("anthropic", "claude-opus-4-6")  # returns 200000
 ctx = get_context_window("openai", "gpt-4.1")             # returns 1000000
 ```
 
+`get_input_budget(provider, model, max_tokens=None)` is the input limit for one call that asks for `max_tokens` of output (default: the model's). Output and a margin for token-count error are already taken out, so do not subtract them again. It differs from `get_context_window()` only on models served by llmao, whose context window reserves room for the largest output any call may ask for.
+
 ## Token Counting (CRITICAL for batch processing)
 
 You have access to **exact token counting** functions. ALWAYS use these instead of character-based estimation:

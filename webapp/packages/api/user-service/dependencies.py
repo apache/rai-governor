@@ -148,6 +148,21 @@ def require_admin_access(admin_password: str | None = Header(default=None, alias
         raise HTTPException(status_code=401, detail="Invalid admin password")
 
 
+def input_budget(model_cfg: Dict[str, Any], max_tokens: Optional[int] = None) -> int:
+    """Input tokens a call can send to a model whose config has served_window
+    (llmao's): the served window, less the call's max_tokens (default the
+    model's, at most its ceiling), less token_margin. Without served_window,
+    its context_window, which for those models is already the input limit."""
+    served = model_cfg.get("served_window")
+    if not served:
+        return model_cfg.get("context_window", 128000)
+    spec = model_cfg.get("parameters", {}).get("max_tokens", {})
+    out = spec.get("default", 0) if max_tokens is None else max_tokens
+    if spec.get("max"):
+        out = min(int(out), int(spec["max"]))
+    return max(1, int(served) - int(out) - int(model_cfg.get("token_margin", 0)))
+
+
 async def _execute_agent_code(
     code: str, 
     input_dict: dict, 
@@ -238,6 +253,25 @@ async def _execute_agent_code(
             .get("models", {})
             .get(model, {})
             .get("context_window", 128000)  # safe default
+        )
+
+    def get_input_budget(provider: str, model: str, max_tokens: Optional[int] = None) -> int:
+        """The most input tokens a call to provider/model can send when it asks
+        for ``max_tokens`` of output (default: the model's). Output and a margin
+        for token-count error are already taken out, so this is the limit for
+        the prompt itself. Models without a served window: get_context_window().
+
+        A user's LLM settings can replace a call's max_tokens (see
+        call_llm_with_context); the budget uses the value the call will send."""
+        import os as _os
+        if not (_os.environ.get("ASVS_IGNORE_LLM_SETTINGS", "").lower() in ("1", "true", "yes")
+                or _os.environ.get("GOFANNON_IGNORE_LLM_SETTINGS", "").lower() in ("1", "true", "yes")):
+            override = llm_settings.for_call(provider, model) if llm_settings else None
+            if override and override.max_tokens is not None:
+                max_tokens = override.max_tokens
+        return input_budget(
+            APP_PROVIDER_CONFIG.get(provider, {}).get("models", {}).get(model, {}),
+            max_tokens,
         )
 
     def count_tokens(text: str, provider: str = "anthropic", model: str = "claude-opus-4-6") -> int:
@@ -362,7 +396,10 @@ async def _execute_agent_code(
             # else: falls through to DEFAULT_LLM_TIMEOUT (600s) in llm_service.py
 
         ctx_window = get_context_window(provider, model)
-        print(f">>> call_llm {provider}/{model} context_window={ctx_window:,} max_tokens={parameters.get('max_tokens')} temperature={parameters.get('temperature')} reasoning_effort={parameters.get('reasoning_effort')} timeout={timeout or 'default'} stream={kwargs.get('stream', 'default')}", flush=True)
+        budget_note = ""
+        if model_info.get("served_window"):
+            budget_note = f" input_budget={input_budget(model_info, parameters.get('max_tokens')):,}"
+        print(f">>> call_llm {provider}/{model} context_window={ctx_window:,}{budget_note} max_tokens={parameters.get('max_tokens')} temperature={parameters.get('temperature')} reasoning_effort={parameters.get('reasoning_effort')} timeout={timeout or 'default'} stream={kwargs.get('stream', 'default')}", flush=True)
 
         # Trace the LLM call. Start time captured before so we can
         # compute duration even if the call raises.
@@ -444,6 +481,7 @@ async def _execute_agent_code(
         "RemoteMCPClient": RemoteMCPClient,
         "call_llm": call_llm_with_context,  # Use wrapped LLM service with user context
         "get_context_window": get_context_window,  # Look up model context window limits
+        "get_input_budget": get_input_budget,  # Input limit for a call, given its max_tokens
         "count_tokens": count_tokens,  # Count exact tokens for text (uses litellm tokenizer)
         "count_message_tokens": count_message_tokens,  # Count exact tokens for messages list
         "asyncio": asyncio,

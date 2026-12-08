@@ -120,3 +120,10 @@ def test_startup_asks_llmao_when_it_is_configured(monkeypatch):
     with TestClient(create_app()):
         pass
     assert len(asked) == 1
+
+
+def test_an_entry_keeps_the_served_window_and_margin():
+    """So get_input_budget() can size a call by its own max_tokens."""
+    qwen8 = llmao.entry(ROWS["qwen3-8b"])
+    assert (qwen8["served_window"], qwen8["token_margin"]) == (40960, 2048)
+    assert llmao.entry(ROWS["gemma4-26b"], served_window=65536)["served_window"] == 65536
