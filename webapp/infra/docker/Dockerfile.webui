@@ -17,7 +17,7 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm build
 
 # Stage 2: Serve the static files with Nginx
-FROM nginx:1.29-alpine
+FROM nginx:1.31-alpine
 COPY --from=builder /app/packages/webui/dist /usr/share/nginx/html
 
 COPY ./infra/docker/nginx.conf /etc/nginx/conf.d/default.conf 
