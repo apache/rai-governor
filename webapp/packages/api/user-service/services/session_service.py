@@ -389,9 +389,15 @@ class SessionService:
             await asyncio.to_thread(
                 self.db.save, _SESSIONS_COLLECTION, session.id,
                 session.model_dump(by_alias=True, mode="json"))
+        except HTTPException as e:
+            if e.status_code == 409:
+                # Another request refreshed it first: a page's requests
+                # arrive together and the first save wins. Not a failure.
+                logger.debug("session for %s was refreshed by another request", session.user_uid)
+            else:
+                logger.warning("session refresh for %s failed", session.user_uid, exc_info=True)
         except Exception:
-            # Another request may have refreshed it first (a 409), or the
-            # provider or database is down: use the session as it was.
+            # The provider or database is down: use the session as it was.
             logger.warning("session refresh for %s failed", session.user_uid, exc_info=True)
         return session
 

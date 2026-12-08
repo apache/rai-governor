@@ -329,3 +329,42 @@ def test_a_configured_callback_url_ignores_the_host_header(client, monkeypatch):
     loc = r.headers["location"]
     assert "redirect_uri=https%3A%2F%2Fgovernor.example.org%2Fauth%2Fcallback%2Fdev_stub" in loc
     assert "other.example" not in loc
+
+
+# --- Two requests refreshing one session --------------------------------------
+
+import logging  # noqa: E402
+
+from fastapi import HTTPException  # noqa: E402
+
+
+def _saves_of_sessions_fail(client, monkeypatch, error):
+    real = client.db.save
+
+    def save(collection, doc_id, doc):
+        if collection == "user_sessions":
+            raise error
+        return real(collection, doc_id, doc)
+    monkeypatch.setattr(client.db, "save", save)
+
+
+def test_losing_a_refresh_to_another_request_is_not_logged_as_a_failure(client, session, monkeypatch, caplog):
+    # A page's requests arrive together; each finds the session stale and
+    # saves it, and all but the first get CouchDB's 409.
+    _unused_for(client, session, hours=1, refreshed_minutes_ago=20)
+    _saves_of_sessions_fail(client, monkeypatch, HTTPException(409, "Document update conflict"))
+    caplog.set_level(logging.DEBUG, logger="services.session_service")
+    assert client.get("/users/me", cookies={"gofannon_sid": session}).status_code == 200
+    logged = [r for r in caplog.records if r.name == "services.session_service"]
+    assert not [r for r in logged if r.levelno >= logging.WARNING]
+    assert any("refreshed by another request" in r.getMessage() for r in logged)
+
+
+@pytest.mark.parametrize("error", [HTTPException(503, "down"), ConnectionError("down")])
+def test_a_refresh_that_really_fails_is_still_logged(client, session, monkeypatch, caplog, error):
+    _unused_for(client, session, hours=1, refreshed_minutes_ago=20)
+    _saves_of_sessions_fail(client, monkeypatch, error)
+    caplog.set_level(logging.DEBUG, logger="services.session_service")
+    assert client.get("/users/me", cookies={"gofannon_sid": session}).status_code == 200
+    warned = [r for r in caplog.records if r.name == "services.session_service" and r.levelno == logging.WARNING]
+    assert warned and warned[0].exc_info and "failed" in warned[0].getMessage()
