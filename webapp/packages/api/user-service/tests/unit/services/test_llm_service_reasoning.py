@@ -379,3 +379,59 @@ def test_qwen3_8b_default_budget_leaves_room_for_reasoning():
     reasoning."""
     spec = PROVIDER_CONFIG["llmao"]["models"]["qwen3-8b"]["parameters"]["max_tokens"]
     assert spec["default"] >= 2048
+
+
+# ---------------------------------------------------------------------------
+# Every way of saying "no thinking" turns it off
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("model", LLMAO_MODELS)
+@pytest.mark.parametrize("params", [{}, {"reasoning_effort": None}, {"reasoning_effort": "none"}],
+                         ids=["omitted", "None", "none"])
+@pytest.mark.asyncio
+async def test_no_thinking_in_any_spelling_sends_false(model, params, llmao_env, captured):
+    """Agents omit reasoning_effort, pass None, or pass "none"; 'none' used to
+    turn thinking ON, since only 'disable' counted as off."""
+    await llm_service.call_llm(
+        provider="llmao", model=model, messages=[{"role": "user", "content": "hi"}],
+        parameters=dict(params), user_service=Mock(), user_id="u",
+    )
+    assert _thinking(captured) is False
+
+
+@pytest.mark.asyncio
+async def test_none_turns_thinking_off_when_streamed(llmao_env, captured_stream):
+    await _drain(llm_service.stream_llm(
+        provider="llmao", model="gemma4-26b", messages=[{"role": "user", "content": "hi"}],
+        parameters={"reasoning_effort": "none"}, user_service=Mock(), user_id="u",
+    ))
+    assert _thinking(captured_stream) is False
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_says_what_was_asked_and_how_the_reasoning_starts(llmao_env, monkeypatch):
+    """So a model that thought anyway can be told from one that was asked to,
+    and thinking from an answer filed as reasoning."""
+    obs = Mock()
+    monkeypatch.setattr(llm_service, "get_observability_service", lambda: obs)
+
+    class _Thought:
+        content = ""
+        tool_calls = None
+        reasoning_content = "Let me look at each file. " * 50
+
+    async def fake_acompletion(**kwargs):
+        r = _Resp("")
+        r.choices = [SimpleNamespace(message=_Thought(), finish_reason="length")]
+        return r
+
+    monkeypatch.setattr(llm_service.litellm, "acompletion", fake_acompletion)
+    await llm_service.call_llm(
+        provider="llmao", model="gemma4-26b", messages=[{"role": "user", "content": "hi"}],
+        parameters={"max_tokens": 100}, user_service=Mock(), user_id="u",
+    )
+    meta = [c.kwargs["metadata"] for c in obs.log.call_args_list
+            if c.kwargs.get("event_type") == "llm_output_budget_spent_thinking"][0]
+    assert meta["enable_thinking_sent"] is False
+    assert meta["reasoning_start"].startswith("Let me look at each file.") and len(meta["reasoning_start"]) == 300

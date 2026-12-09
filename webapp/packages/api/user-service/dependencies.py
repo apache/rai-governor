@@ -19,7 +19,7 @@ from config.provider_config import PROVIDER_CONFIG as APP_PROVIDER_CONFIG
 from models.agent import Agent, LlmSettings, AgentEnvVar
 from models.chat import ChatRequest
 from services.database_service import DatabaseService, get_database_service
-from services.llm_service import call_llm
+from services.llm_service import call_llm, thinking_requested, _thinking_style
 from services.observability_service import (
     ObservabilityService,
     get_observability_service,
@@ -399,6 +399,9 @@ async def _execute_agent_code(
         budget_note = ""
         if model_info.get("served_window"):
             budget_note = f" input_budget={input_budget(model_info, parameters.get('max_tokens')):,}"
+        if _thinking_style(APP_PROVIDER_CONFIG.get(provider, {}), model_info) == "enable_thinking":
+            # What llm_service sends as chat_template_kwargs.enable_thinking.
+            budget_note += f" thinking={'on' if thinking_requested(parameters.get('reasoning_effort')) else 'off'}"
         print(f">>> call_llm {provider}/{model} context_window={ctx_window:,}{budget_note} max_tokens={parameters.get('max_tokens')} temperature={parameters.get('temperature')} reasoning_effort={parameters.get('reasoning_effort')} timeout={timeout or 'default'} stream={kwargs.get('stream', 'default')}", flush=True)
 
         # Trace the LLM call. Start time captured before so we can

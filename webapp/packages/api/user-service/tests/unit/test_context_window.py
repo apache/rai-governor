@@ -481,3 +481,22 @@ async def run(input_dict, tools):
         result, _ops = await dependencies_module._execute_agent_code(
             code, {}, {}, [], Mock(), llm_settings=settings)
         assert result == {"outputText": str(131072 - 32768 - 2048)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("effort,shown", [(None, "thinking=off"), ("none", "thinking=off"), ("enable", "thinking=on")])
+async def test_the_call_line_says_whether_thinking_is_on(monkeypatch, capsys, effort, shown):
+    async def fake_call_llm(**kwargs):
+        return "ok", None
+    monkeypatch.setattr(dependencies_module, "call_llm", fake_call_llm)
+    params = {"max_tokens": 100} if effort is None else {"max_tokens": 100, "reasoning_effort": effort}
+    code = """
+async def run(input_dict, tools):
+    await call_llm("llmao", "gemma4-26b", [{"role": "user", "content": "hi"}], %r)
+    await call_llm("bedrock", "us.anthropic.claude-opus-4-5-20251101-v1:0", [{"role": "user", "content": "hi"}], {"max_tokens": 100})
+    return {"outputText": "done"}
+""" % (params,)
+    await dependencies_module._execute_agent_code(code, {}, {}, [], Mock())
+    lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith(">>> call_llm")]
+    assert shown in lines[0]
+    assert "thinking=" not in lines[1]   # only where Governor sends the switch

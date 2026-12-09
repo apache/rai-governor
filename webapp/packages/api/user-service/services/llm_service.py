@@ -399,6 +399,13 @@ def _extract_response_cost(response_obj: Any) -> Optional[float]:
 THINKING_STYLES = ("enable_thinking", "adaptive", "reasoning_effort", "none")
 
 
+def thinking_requested(reasoning_effort: Any) -> bool:
+    """Whether a call on the enable_thinking style turns thinking on.
+    Omitted, 'disable' and 'none' all mean off: agents spell "no thinking"
+    each of these ways, and 'none' used to turn it on."""
+    return reasoning_effort not in (None, 'disable', 'none')
+
+
 def _thinking_style(provider_cfg: Dict[str, Any], model_config: Dict[str, Any]) -> str:
     """Resolve a model's thinking style from config.
 
@@ -742,7 +749,7 @@ async def _prepare_request(
     # qwen3; this per-call value is explicit in both directions, so it does not
     # depend on a server-side default.)
     if thinking_style == "enable_thinking":
-        _enable_thinking = (reasoning_effort != 'disable')
+        _enable_thinking = thinking_requested(reasoning_effort)
         _extra = dict(kwargs.get("extra_body", {}))
         _ctk = dict(_extra.get("chat_template_kwargs", {}))
         _ctk["enable_thinking"] = _enable_thinking
@@ -780,7 +787,8 @@ async def _prepare_request(
     # actually sends it. Applies to every branch below, responses API included.
     _reconcile_temperature(
         kwargs, model_config,
-        thinking_active=(reasoning_effort != 'disable' and thinking_style != "none"),
+        thinking_active=(thinking_requested(reasoning_effort) if thinking_style == "enable_thinking"
+                         else reasoning_effort != 'disable' and thinking_style != "none"),
         model_label=f"{provider}/{model}",
     )
 
@@ -1702,6 +1710,12 @@ def _warn_if_incomplete(response: Any, req: _LLMRequest) -> None:
             "finish_reason": finish,
             "answer_chars": len(content),
             "reasoning_chars": len(reasoning),
+            # What was asked for, to tell a model that thought anyway from
+            # one that was told to; and how the reasoning starts, to tell
+            # thinking from an answer filed as reasoning.
+            "enable_thinking_sent": ((req.kwargs.get("extra_body") or {})
+                                     .get("chat_template_kwargs") or {}).get("enable_thinking"),
+            "reasoning_start": reasoning[:300],
         },
     )
 
