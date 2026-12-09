@@ -62,3 +62,48 @@ describe('ViewAgent delete', () => {
       .toBe(document.querySelector('[aria-label="Agent actions"]'));
   });
 });
+
+// Unsaved edits are kept per tab against the _rev they were made on. A copy
+// of an agent nobody edited used to be kept too, and shown instead of the
+// saved agent on the next visit, hiding a newer import.
+describe('ViewAgent unsaved edits', () => {
+  const SAVED = {
+    _id: 'step', _rev: '2-new', name: 'demo_step', description: 'imported today',
+    code: 'async def run(i, t):\n    return {}\n', tools: {}, swaggerSpecs: [], gofannonAgents: [],
+    inputSchema: {}, outputSchema: {}, invokableModels: [],
+  };
+  const KEY = 'agent_edit_step';
+  afterEach(() => { vi.clearAllMocks(); sessionStorage.clear(); });
+
+  it('keeps nothing for an agent that was only viewed', async () => {
+    agentService.getAgent.mockResolvedValueOnce({ ...SAVED });
+    renderPage();
+    await screen.findByDisplayValue('imported today');
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('shows the saved agent, not edits made before it changed', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ baseRev: '1-old', agent: { ...SAVED, _rev: '1-old', description: 'my edit' } }));
+    agentService.getAgent.mockResolvedValueOnce({ ...SAVED });
+    renderPage();
+    await screen.findByDisplayValue('imported today');
+    expect(screen.getByText(/changed elsewhere/)).toBeTruthy();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('drops an old-style copy without a notice', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ ...SAVED, _rev: '1-old', description: 'stale copy' }));
+    agentService.getAgent.mockResolvedValueOnce({ ...SAVED });
+    renderPage();
+    await screen.findByDisplayValue('imported today');
+    expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+  });
+
+  it('restores edits made on the agent as it still is', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify({ baseRev: '2-new', agent: { ...SAVED, description: 'my edit' } }));
+    agentService.getAgent.mockResolvedValueOnce({ ...SAVED });
+    renderPage();
+    await screen.findByDisplayValue('my edit');
+    expect(JSON.parse(sessionStorage.getItem(KEY)).baseRev).toBe('2-new');
+  });
+});

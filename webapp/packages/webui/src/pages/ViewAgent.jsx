@@ -120,6 +120,12 @@ const ViewAgent = () => {
   // Track if initial load has been done for creation flow
   const initialLoadDone = React.useRef(false);
 
+  // A saved agent as it was loaded or last saved: its _rev and its content.
+  // Unsaved edits are kept against that _rev and restored only while the
+  // agent is still at it; an import or another tab may have changed it.
+  const savedRef = React.useRef(null);
+  const [draftNotice, setDraftNotice] = useState('');
+
   useEffect(() => {
     if (agentId) {
         const fetchDeploymentStatus = async () => {
@@ -179,12 +185,22 @@ const ViewAgent = () => {
     }
   }, [toolsTabIndex, agentId]);
 
-  // Persist agent edits to sessionStorage when agent state changes
+  // Persist unsaved edits to sessionStorage when agent state changes. For a
+  // saved agent only a real edit is kept, with the _rev it was made against;
+  // a copy of an unedited agent would hide later changes to it.
   useEffect(() => {
-    if (agent && !loading) {
+    if (!agent || loading) return;
+    if (!agentId || isCreationFlow) {
       sessionStorage.setItem(sessionStorageKey, JSON.stringify(agent));
+      return;
     }
-  }, [agent, loading, sessionStorageKey]);
+    if (!savedRef.current) return;
+    if (JSON.stringify(agent) === savedRef.current.json) {
+      sessionStorage.removeItem(sessionStorageKey);
+    } else {
+      sessionStorage.setItem(sessionStorageKey, JSON.stringify({ baseRev: savedRef.current.rev, agent }));
+    }
+  }, [agent, loading, sessionStorageKey, agentId, isCreationFlow]);
 
   const loadAgentData = useCallback(async () => {
     if (isCreationFlow && initialLoadDone.current) {
@@ -200,9 +216,10 @@ const ViewAgent = () => {
         sessionStorage.removeItem(sessionStorageKey);
       }
       
-      // Check sessionStorage for unsaved edits (only if not starting fresh)
+      // Check sessionStorage for unsaved edits (only if not starting fresh).
+      // A saved agent's edits are checked against it below, once it is loaded.
       const savedEdits = !location.state?.fresh ? sessionStorage.getItem(sessionStorageKey) : null;
-      if (savedEdits) {
+      if (savedEdits && isCreationFlow) {
         try {
           const parsed = JSON.parse(savedEdits);
           setAgent(parsed);
@@ -245,8 +262,22 @@ const ViewAgent = () => {
                 name: agentMap.get(id) || id,
             }));
         }
-        
-        setAgent(data);
+
+        savedRef.current = { rev: data._rev, json: JSON.stringify(data) };
+        let draft = null;
+        try { draft = savedEdits ? JSON.parse(savedEdits) : null; } catch { draft = null; }
+        if (draft && draft.baseRev && draft.agent && draft.baseRev === data._rev) {
+          setAgent(draft.agent);
+        } else {
+          if (savedEdits) {
+            sessionStorage.removeItem(sessionStorageKey);
+            if (draft && draft.baseRev) {
+              setDraftNotice('This agent was changed elsewhere (an import or another tab) after your '
+                + 'unsaved edits here. They were discarded; this is the saved version.');
+            }
+          }
+          setAgent(data);
+        }
       }
     } catch (err) {
       setError(err.message);
@@ -330,9 +361,11 @@ const ViewAgent = () => {
         // behind mid-edit.
         envVars: (agent.envVars || []).filter((ev) => ev.key && ev.key.trim()),
       };
-      await agentService.updateAgent(agentId, updatePayload);
+      const saved = await agentService.updateAgent(agentId, updatePayload);
       setSuccessMessage('Agent updated successfully!');
-      // Clear session storage since changes are now saved to database
+      // Clear session storage since changes are now saved to database, and
+      // keep later edits against the new _rev.
+      savedRef.current = { rev: saved?._rev, json: JSON.stringify(agent) };
       sessionStorage.removeItem(sessionStorageKey);
     } catch (err) {
       setError(err.message || 'Failed to update agent.');
@@ -837,6 +870,7 @@ const ViewAgent = () => {
         </Typography>
 
         {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>{error}</Alert>}
+        {draftNotice && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setDraftNotice('')}>{draftNotice}</Alert>}
         {successMessage && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccessMessage('')}>
           {successMessage}
         </Alert>}
