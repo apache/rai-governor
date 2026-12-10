@@ -32,7 +32,7 @@ export default function usePollRuns(fetchRuns, deps = []) {
       // Hidden: stop here; becoming visible starts again.
       if (cancelled || hidden() || inFlight) return;
       inFlight = true;
-      let runs = null;
+      let runs;
       try {
         runs = await fetchRef.current(() => cancelled);
       } catch {

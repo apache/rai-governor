@@ -73,7 +73,7 @@ const castValueForType = (type, value) => {
       try {
         return JSON.parse(value);
       } catch (e) {
-        throw new Error(`must be valid JSON, got parse error: ${e.message}`);
+        throw new Error(`must be valid JSON, got parse error: ${e.message}`, { cause: e });
       }
     }
     default:
