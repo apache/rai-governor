@@ -136,17 +136,26 @@ def _margin(window: int) -> int:
 def _sizes(window: int):
     """(input budget, max_tokens ceiling, default max_tokens) for a served window.
 
-    The ceiling is 32k on a large window: a lower one silently truncates long
-    structured output, and the binding term is the input it takes away. On a
-    small window it is a fifth of it. The margin covers token-count error.
-    For 131,072 that is 96,000 of input; for 40,960, 30,000.
+    The input budget (context_window) keeps room for a typical long answer:
+    32k on a large window, a fifth of a small one, plus the margin for
+    token-count error. For 131,072 that is 96,000 of input; for 40,960,
+    30,000.
+
+    The ceiling is the most a call may ask for. On a large window it is that
+    same 32k. On a small one it is half the window, more than the budget
+    keeps room for: a call that needs a long answer from a small model (a
+    code inventory of one large file) may ask for it and give up input,
+    which get_input_budget() works out for it. An agent that fills
+    context_window and asks for more than a fifth of a small window will
+    overflow it.
     """
-    ceiling = 32768 if window >= 65536 else max(1, window // 5)
+    reserve = 32768 if window >= 65536 else max(1, window // 5)
+    ceiling = reserve if window >= 65536 else max(reserve, window // 2)
     margin = _margin(window)
-    budget = window - ceiling - margin
+    budget = window - reserve - margin
     if budget >= 10000:
         budget -= budget % 1000
-    default = 16384 if window >= 65536 else max(1, ceiling // 4)
+    default = 16384 if window >= 65536 else max(1, reserve // 4)
     return max(1, budget), ceiling, default
 
 

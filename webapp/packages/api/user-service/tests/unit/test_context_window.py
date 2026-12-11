@@ -500,3 +500,26 @@ async def run(input_dict, tools):
     lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith(">>> call_llm")]
     assert shown in lines[0]
     assert "thinking=" not in lines[1]   # only where Governor sends the switch
+
+
+@pytest.mark.asyncio
+async def test_the_call_line_says_when_max_tokens_was_lowered(monkeypatch, capsys):
+    sent = {}
+
+    async def fake_call_llm(**kwargs):
+        sent.update(kwargs["parameters"])
+        return "ok", None
+    monkeypatch.setattr(dependencies_module, "call_llm", fake_call_llm)
+    code = """
+async def run(input_dict, tools):
+    top = get_max_output_tokens("llmao", "qwen3-8b")
+    await call_llm("llmao", "qwen3-8b", [{"role": "user", "content": "hi"}], {"max_tokens": 16384})
+    await call_llm("llmao", "qwen3-8b", [{"role": "user", "content": "hi"}], {"max_tokens": 999999})
+    return {"outputText": str(top)}
+"""
+    result, _ops = await dependencies_module._execute_agent_code(code, {}, {}, [], Mock())
+    top = int(result["outputText"])
+    assert top == 20480 and sent["max_tokens"] == top
+    lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith(">>> call_llm")]
+    assert "max_tokens=16384 " in lines[0] and "requested" not in lines[0]
+    assert f"max_tokens={top} (requested 999999, capped at the model's ceiling)" in lines[1]

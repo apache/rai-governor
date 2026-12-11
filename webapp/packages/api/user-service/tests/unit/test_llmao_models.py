@@ -40,9 +40,11 @@ def _gateway(served, catalog=CATALOG, seen=None):
 
 def test_windows_leave_room_for_output():
     assert llmao._sizes(131072) == (96000, 32768, 16384)
-    assert llmao._sizes(40960) == (30000, 8192, 2048)
-    budget, ceiling, _ = llmao._sizes(512)
-    assert budget + ceiling < 512
+    # A small window: the budget keeps room for a fifth of it, and a call may
+    # ask for up to half (a 16,384-token inventory from qwen3-8b).
+    assert llmao._sizes(40960) == (30000, 20480, 2048)
+    budget, ceiling, default = llmao._sizes(512)
+    assert budget + default < 512 and ceiling == 256
 
 
 def test_an_entry_says_how_the_model_thinks():

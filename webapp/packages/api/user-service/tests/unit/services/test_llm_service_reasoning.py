@@ -355,15 +355,27 @@ def test_only_llmao_declares_api_base_env_var():
 )
 def test_context_plus_max_tokens_fits_the_served_window(model, served):
     """vLLM rejects a request whose input + max_tokens exceeds
-    --max-model-len. context_window here is the INPUT budget, so the two must
-    sum under the served window with margin to spare."""
+    --max-model-len. get_input_budget() sizes the input for the output a call
+    asks for, so the two fit at the default and at the ceiling. context_window
+    is that budget for a typical answer: on a small window the ceiling is
+    above what it keeps room for."""
+    from dependencies import input_budget
     cfg = PROVIDER_CONFIG["llmao"]["models"][model]
-    ceiling = cfg["parameters"]["max_tokens"]["max"]
-    total = cfg["context_window"] + ceiling
-    assert total <= served, (
-        f"{model}: context_window {cfg['context_window']} + max_tokens "
-        f"ceiling {ceiling} = {total}, over the served window of {served}"
-    )
+    spec = cfg["parameters"]["max_tokens"]
+    for asked in (spec["default"], spec["max"]):
+        total = input_budget(cfg, asked) + asked + cfg["token_margin"]
+        assert total <= served, f"{model}: {total} for max_tokens {asked}, over {served}"
+    assert cfg["context_window"] + spec["default"] <= served
+    if served >= 65536:
+        assert cfg["context_window"] + spec["max"] <= served
+
+
+def test_a_small_models_ceiling_allows_a_long_answer():
+    """qwen3-8b serves 40,960; its ceiling was a fifth of that (8,192), and an
+    inventory call asking for 16,384 was cut to it."""
+    cfg = PROVIDER_CONFIG["llmao"]["models"]["qwen3-8b"]
+    assert cfg["parameters"]["max_tokens"]["max"] >= 16384
+    assert cfg["context_window"] == 30000
 
 
 @pytest.mark.parametrize("model", LLMAO_MODELS)

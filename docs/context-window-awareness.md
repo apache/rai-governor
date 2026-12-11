@@ -128,6 +128,12 @@ get_input_budget("llmao", "qwen3-8b", max_tokens=8192)      # 40960 - 8192 - 204
 
 The output reserve and the margin are already out: size the prompt to this number, not a fraction of it.
 
+### `get_max_output_tokens(provider, model)`
+
+The most `max_tokens` a call may ask for; `call_llm` lowers a larger value to it and says so on its `>>> call_llm` line (`max_tokens=20480 (requested 32768, capped at the model's ceiling)`). For llmao's models it is 32,768 on a window of 65,536 or more and half the window on a smaller one (20,480 for qwen3-8b's 40,960).
+
+On a small window that is more than `get_context_window()` keeps room for (a fifth of the window). A call that asks for more than that must size its input with `get_input_budget()`.
+
 ### `count_tokens(text, provider, model)` / `count_message_tokens(messages, provider, model)`
 
 Exact token counting via litellm's tokenizer. Also available in the agent sandbox. Use these instead of character-based estimation (`len(text)/N` undercounts by 30–50% for code).

@@ -274,6 +274,12 @@ async def _execute_agent_code(
             max_tokens,
         )
 
+    def get_max_output_tokens(provider: str, model: str) -> Optional[int]:
+        """The most max_tokens a call to provider/model may ask for; a larger
+        value is lowered to it. None when the model's config sets no limit."""
+        return (APP_PROVIDER_CONFIG.get(provider, {}).get("models", {}).get(model, {})
+                .get("parameters", {}).get("max_tokens", {}).get("max"))
+
     def count_tokens(text: str, provider: str = "anthropic", model: str = "claude-opus-4-6") -> int:
         """Count exact tokens for text using litellm's tokenizer.
         Use this for accurate pre-flight checks before calling call_llm.
@@ -366,7 +372,8 @@ async def _execute_agent_code(
         
         model_info = APP_PROVIDER_CONFIG.get(provider, {}).get("models", {}).get(model, {})
         model_max = model_info.get("parameters", {}).get("max_tokens", {}).get("max")
-        if model_max and parameters.get("max_tokens", 0) > model_max:
+        asked_max_tokens = parameters.get("max_tokens")
+        if model_max and (asked_max_tokens or 0) > model_max:
             parameters = {**parameters, "max_tokens": model_max}
 
         # Auto-scale timeout based on request complexity when no explicit timeout is set.
@@ -396,13 +403,18 @@ async def _execute_agent_code(
             # else: falls through to DEFAULT_LLM_TIMEOUT (600s) in llm_service.py
 
         ctx_window = get_context_window(provider, model)
+        # Said on the line: a lowered max_tokens otherwise only shows as a
+        # truncated answer.
+        cap_note = ""
+        if asked_max_tokens and asked_max_tokens != parameters.get("max_tokens"):
+            cap_note = f" (requested {asked_max_tokens}, capped at the model's ceiling)"
         budget_note = ""
         if model_info.get("served_window"):
             budget_note = f" input_budget={input_budget(model_info, parameters.get('max_tokens')):,}"
         if _thinking_style(APP_PROVIDER_CONFIG.get(provider, {}), model_info) == "enable_thinking":
             # What llm_service sends as chat_template_kwargs.enable_thinking.
             budget_note += f" thinking={'on' if thinking_requested(parameters.get('reasoning_effort')) else 'off'}"
-        print(f">>> call_llm {provider}/{model} context_window={ctx_window:,}{budget_note} max_tokens={parameters.get('max_tokens')} temperature={parameters.get('temperature')} reasoning_effort={parameters.get('reasoning_effort')} timeout={timeout or 'default'} stream={kwargs.get('stream', 'default')}", flush=True)
+        print(f">>> call_llm {provider}/{model} context_window={ctx_window:,}{budget_note} max_tokens={parameters.get('max_tokens')}{cap_note} temperature={parameters.get('temperature')} reasoning_effort={parameters.get('reasoning_effort')} timeout={timeout or 'default'} stream={kwargs.get('stream', 'default')}", flush=True)
 
         # Trace the LLM call. Start time captured before so we can
         # compute duration even if the call raises.
@@ -485,6 +497,7 @@ async def _execute_agent_code(
         "call_llm": call_llm_with_context,  # Use wrapped LLM service with user context
         "get_context_window": get_context_window,  # Look up model context window limits
         "get_input_budget": get_input_budget,  # Input limit for a call, given its max_tokens
+        "get_max_output_tokens": get_max_output_tokens,  # The model's max_tokens ceiling
         "count_tokens": count_tokens,  # Count exact tokens for text (uses litellm tokenizer)
         "count_message_tokens": count_message_tokens,  # Count exact tokens for messages list
         "asyncio": asyncio,
