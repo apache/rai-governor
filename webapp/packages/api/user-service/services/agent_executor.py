@@ -108,6 +108,15 @@ async def execute_in_thread(
 
     cancel_token.set_on_stop(_on_stop)
 
+    def _deliver(setter, value) -> None:
+        # The caller's loop can be closed by the time the agent ends (the
+        # worker is shutting down): nobody is waiting, so there is nobody
+        # to tell, and raising here would only kill the thread loudly.
+        try:
+            parent_loop.call_soon_threadsafe(setter, result_future, value)
+        except RuntimeError:
+            pass
+
     def thread_entry() -> None:
         thread_loop = asyncio.new_event_loop()
         try:
@@ -135,9 +144,10 @@ async def execute_in_thread(
                 thread_state["loop"] = thread_loop
                 thread_state["task"] = task
                 result = thread_loop.run_until_complete(task)
-                parent_loop.call_soon_threadsafe(_set_result_safe, result_future, result)
             except BaseException as exc:
-                parent_loop.call_soon_threadsafe(_set_exception_safe, result_future, exc)
+                _deliver(_set_exception_safe, exc)
+            else:
+                _deliver(_set_result_safe, result)
         finally:
             # Clear the on_stop hook so a late stop from another
             # request (highly unlikely but possible if the registry

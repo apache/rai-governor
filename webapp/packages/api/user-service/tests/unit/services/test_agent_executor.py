@@ -215,3 +215,32 @@ async def test_a_slot_is_kept_until_the_thread_ends_even_if_the_caller_gives_up(
     with pytest.raises(ex.TooManyAgentThreads):
         await execute_in_thread(held, CancelToken())
     release.set()
+
+
+def test_an_agent_that_outlives_its_callers_loop_ends_quietly(monkeypatch):
+    """A worker shutting down closes its loop while an agent thread is still
+    going. The thread then has nobody to report to; it used to die with
+    'Event loop is closed', twice."""
+    import threading
+    from services import agent_executor as ex
+    monkeypatch.setattr(ex, "_agent_threads", threading.BoundedSemaphore(1))
+    died = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: died.append(args.exc_value))
+    release = threading.Event()
+
+    async def held():
+        release.wait(5)
+        return "late"
+
+    loop = asyncio.new_event_loop()
+    waiter = loop.create_task(execute_in_thread(held, CancelToken(), thread_name="outlives"))
+    loop.run_until_complete(asyncio.sleep(0.1))
+    waiter.cancel()
+    loop.run_until_complete(asyncio.gather(waiter, return_exceptions=True))
+    loop.close()
+    release.set()
+    for t in threading.enumerate():
+        if t.name == "outlives":
+            t.join(5)
+    assert died == []
+    assert ex._agent_threads.acquire(blocking=False)   # the slot came back

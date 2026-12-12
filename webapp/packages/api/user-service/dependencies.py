@@ -581,7 +581,7 @@ async def process_chat(ticket_id: str, request: ChatRequest, user: dict, req: Re
         ticket_data = {
             "status": "processing",
             "created_at": naive_utc_now().isoformat(),  # Use isoformat for JSON serialization
-            "request": request.dict(by_alias=True),
+            "request": request.model_dump(by_alias=True),
             "user_id": user.get("uid"),
         }
         # CouchDB's save needs the current _rev to update a document; each
