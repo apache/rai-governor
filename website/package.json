@@ -40,7 +40,15 @@
     "ajv@^8.0.0": "8.18.0",
     "qs": "^6.16.1",
     "tinypool": "^2.1.2",
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "cross-spawn": "^7.1.1",
+    "http-proxy-middleware": "^2.0.12",
+    "terser": "^5.51.3",
+    "webpack-dev-middleware": "^7.4.6",
+    "websocket-driver": "^0.8.3",
+    "ws@^7.0.0": "^7.5.14",
+    "ws@^8.0.0": "^8.23.0",
+    "css-what": "^8.1.0"
   },
   "browserslist": {
     "production": [
