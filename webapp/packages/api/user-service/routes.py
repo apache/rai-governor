@@ -494,7 +494,7 @@ def get_effective_api_key(
     return {
         "provider": provider,
         "has_key": key is not None and len(key) > 0,
-        "source": "user" if user_service.get_api_keys(user.get("uid", "anonymous"), user).dict().get(f"{provider}_api_key") else ("env" if key else None)
+        "source": "user" if user_service.get_api_keys(user.get("uid", "anonymous"), user).model_dump().get(f"{provider}_api_key") else ("env" if key else None)
     }
 
 
@@ -559,7 +559,7 @@ def update_session_config(session_id: str, config: ProviderConfig, db: DatabaseS
         _require_owner(session_doc, user, "Session")
         session_doc.setdefault("user_id", user.get("uid"))
 
-    session_doc["provider_config"] = config.dict()
+    session_doc["provider_config"] = config.model_dump()
     session_doc["updated_at"] = naive_utc_now().isoformat()
 
     db.save("sessions", session_id, session_doc)
