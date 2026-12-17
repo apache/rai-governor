@@ -211,6 +211,24 @@ async def lifespan(app: FastAPI):
             except Exception as exc:
                 logger.log("llmao_models_error", f"llmao model refresh failed: {exc}", level="WARNING")
 
+    async def _workload_schedules():
+        # Scheduled workload runs (services/schedule_service). Every worker
+        # ticks; a slot's first claimant alone starts it.
+        import random
+        from config import settings as app_settings
+        from services.database_service import get_database_service
+        from routes import start_deployment_run
+        from services import schedule_service
+        db = get_database_service(app_settings)
+        while True:
+            try:
+                await asyncio.sleep(schedule_service.TICK_SECONDS + random.uniform(0.0, 5.0))
+                await schedule_service.tick(db, logger, start_deployment_run)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.log("workload_schedule_error", f"Schedule tick failed: {exc}", level="WARNING")
+
     await asyncio.to_thread(get_run_registry().heartbeat)
     llmao_on = bool(os.getenv("LLMAO_API_BASE") and os.getenv("LLMAO_API_KEY"))
     if llmao_on:
@@ -229,6 +247,8 @@ async def lifespan(app: FastAPI):
     sweeper_task = asyncio.create_task(_orphan_sweeper())
     checkpoint_task = asyncio.create_task(_event_checkpointer())
     background = (poller_task, evictor_task, heartbeat_task, sweeper_task, checkpoint_task)
+    if os.getenv("WORKLOAD_SCHEDULES", "true").lower() not in ("0", "false", "no"):
+        background += (asyncio.create_task(_workload_schedules()),)
     if llmao_on:
         background += (asyncio.create_task(_llmao_models()),)
     from auth import get_registry

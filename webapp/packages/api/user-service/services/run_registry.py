@@ -205,7 +205,7 @@ _indexes_ensured = False
 LIST_SCAN_CAP = 10000
 
 # What a run list reads of each document: the summary, not the trace or result.
-LIST_FIELDS = ["run_id", "user_id", "agent_name", "agent_id", "project", "workload_id",
+LIST_FIELDS = ["run_id", "user_id", "agent_name", "agent_id", "project", "workload_id", "schedule_id",
                "input_dict", "started_at", "completed_at", "status", "worker_id",
                "stop_requested", "error", "queued_at", "touchstone"]
 
@@ -340,6 +340,8 @@ class RunRecord:
     project: Optional[str] = None
     # The published workload it was launched from (B11), if any.
     workload_id: Optional[str] = None
+    # The project schedule that started it, if a schedule did.
+    schedule_id: Optional[str] = None
     started_at: datetime = field(default_factory=naive_utc_now)
     status: Literal["queued", "running", "success", "error", "stopped"] = "running"
     trace: _FanoutTrace = field(default_factory=_FanoutTrace)
@@ -399,6 +401,7 @@ class RunRecord:
             "agentName": self.agent_name,
             "project": self.project,
             "workloadId": self.workload_id,
+            "scheduleId": self.schedule_id,
             "status": self.status,
             "startedAt": self.started_at.isoformat(),
             "completedAt": self.completed_at.isoformat() if self.completed_at else None,
@@ -448,6 +451,7 @@ class RunRecord:
             "agent_name": self.agent_name,
             "project": self.project,
             "workload_id": self.workload_id,
+            "schedule_id": self.schedule_id,
             "input_dict": self.input_dict,
             "started_at": self.started_at.isoformat(),
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
@@ -487,6 +491,7 @@ class RunRecord:
             agent_id=doc.get("agent_id"),
             project=doc.get("project"),
             workload_id=doc.get("workload_id"),
+            schedule_id=doc.get("schedule_id"),
             input_dict=doc.get("input_dict"),
         )
         # Override defaults set by dataclass init
@@ -658,6 +663,7 @@ class RunRegistry:
         input_dict: Optional[Dict[str, Any]] = None,
         project: Optional[str] = None,
         workload_id: Optional[str] = None,
+        schedule_id: Optional[str] = None,
         queued: bool = False,
     ) -> RunRecord:
         """Create a record with a fresh run_id, cache locally, and
@@ -673,6 +679,7 @@ class RunRegistry:
             input_dict=input_dict,
             project=project,
             workload_id=workload_id,
+            schedule_id=schedule_id,
         )
         # worker_id is set by the dataclass default to WORKER_ID, so
         # this record is implicitly owned by this worker.

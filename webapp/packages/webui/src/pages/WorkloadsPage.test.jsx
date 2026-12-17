@@ -16,6 +16,7 @@ vi.mock('../services/workloadService', () => ({
     runs: vi.fn(),
     getRun: vi.fn(),
     stopRun: vi.fn(),
+    schedules: vi.fn(() => Promise.resolve({ schedules: [], canManage: false })),
   },
 }));
 vi.mock('../services/memoryService', () => ({

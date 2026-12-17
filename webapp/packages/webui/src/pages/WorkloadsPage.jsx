@@ -28,6 +28,7 @@ import memoryService from '../services/memoryService';
 import { RunStatus } from '../components/workloads/runBits';
 import InputField from '../components/workloads/InputField';
 import { AddWorkloadDialog, DefaultsDialog, RemoveDialog } from '../components/workloads/WorkloadDialogs';
+import Schedules from '../components/workloads/Schedules';
 import { memoriesPath, runPath, runTarget, when } from '../components/workloads/runFormat';
 
 const SHOWN = 5;
@@ -112,6 +113,8 @@ function WorkloadModule({ workload, project, runs, written, prefill, canManage, 
         </Box>
       </Box>
 
+      <Schedules workload={workload} project={project} canManage={canManage} />
+
       <Box sx={{ px: 3, pb: 1 }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', pt: 1.5, pb: 0.5 }}>
           <Typography variant="overline" component="h3" sx={{ color: '#52525b', fontWeight: 600 }}>Recent runs</Typography>
@@ -144,7 +147,7 @@ function WorkloadModule({ workload, project, runs, written, prefill, canManage, 
                       <TableCell><RunStatus run={r} /></TableCell>
                       <TableCell sx={{ fontFamily: 'monospace', fontSize: 13 }}>{runTarget(r.inputDict)}</TableCell>
                       <TableCell sx={{ color: '#52525b', whiteSpace: 'nowrap' }}>{when(r.startedAt)}</TableCell>
-                      <TableCell sx={{ color: '#52525b' }}>{r.userId}</TableCell>
+                      <TableCell sx={{ color: '#52525b' }}>{r.scheduleId ? 'Schedule' : r.userId}</TableCell>
                       <TableCell sx={{ color: '#52525b' }}>{n === undefined ? '—' : `${n} ${n === 1 ? 'entry' : 'entries'}`}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                         <Link component={RouterLink} to={runPath(r.runId)} sx={{ color: '#18181b', fontWeight: 500 }}>Open run</Link>
@@ -314,7 +317,7 @@ export default function WorkloadsPage() {
           ))}
           {role === 'admin' && data.workloads.length > 0 && (
             <Typography variant="caption" sx={{ color: '#71717a' }}>
-              As {project}'s PMC you can add and remove workloads, set the project's defaults, stop any of these runs, and review the project's memory.
+              As {project}'s PMC you can add and remove workloads, set the project's defaults and schedules, stop any of these runs, and review the project's memory.
             </Typography>
           )}
         </Box>

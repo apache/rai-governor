@@ -1812,6 +1812,7 @@ async def start_deployment_run(
     workload_id: Optional[str] = None,
     stored_inputs: Optional[dict] = None,
     secrets: Optional[List[str]] = None,
+    schedule_id: Optional[str] = None,
 ) -> dict:
     """Start a deployed agent as a detached, registered run. Shared by
     /rest/{name}/start and workload launches (B11), which check who may
@@ -1852,6 +1853,7 @@ async def start_deployment_run(
         user_id=user.get("uid") or "anonymous",
         project=project,
         workload_id=workload_id,
+        schedule_id=schedule_id,
         queued=queue,
         agent_name=friendly_name,
         agent_id=agent_id,

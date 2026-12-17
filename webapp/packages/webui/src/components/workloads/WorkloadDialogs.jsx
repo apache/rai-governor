@@ -154,7 +154,7 @@ export function RemoveDialog({ open, project, workload, onClose, onRemoved }) {
       <DialogTitle id="remove-title">Take {workload.name} off {project}'s page?</DialogTitle>
       <DialogContent>
         <Typography variant="body2">
-          Members won't see it or run it. Its runs, their results and the memory they wrote stay. You can add it back from the catalog.
+          Members won't see it or run it, and its schedules are deleted. Its runs, their results and the memory they wrote stay. You can add it back from the catalog.
         </Typography>
         {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
       </DialogContent>

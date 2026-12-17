@@ -128,3 +128,32 @@ class Workload(WorkloadBody):
 class RunWorkloadBody(BaseModel):
     project: str = Field(..., min_length=1, max_length=64)
     inputs: Dict[str, Any] = Field(default_factory=dict)
+
+
+class Cadence(BaseModel):
+    """When a schedule fires: every day, or every week on one day, at a time
+    of day in UTC. A scan takes hours, so nothing finer."""
+    model_config = ConfigDict(extra="forbid")
+
+    every: Literal["day", "week"]
+    # Monday is 0, as Python counts. Required for "week", refused for "day".
+    weekday: Optional[int] = Field(None, ge=0, le=6)
+    time: str = Field(..., pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+    @model_validator(mode="after")
+    def _weekday(self) -> "Cadence":
+        if self.every == "week" and self.weekday is None:
+            raise ValueError("A weekly schedule needs a weekday")
+        if self.every == "day" and self.weekday is not None:
+            raise ValueError("A daily schedule takes no weekday")
+        return self
+
+
+class ScheduleBody(BaseModel):
+    """A project's schedule for one workload on its page. The inputs are what
+    a member would type in the run form; blanks take the project's defaults
+    at each firing."""
+    project: str = Field(..., min_length=1, max_length=64)
+    cadence: Cadence
+    inputs: Dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True

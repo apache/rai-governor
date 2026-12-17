@@ -193,6 +193,9 @@ def set_project_defaults(db, w: Workload, project: str, defaults: Dict[str, Any]
 
 
 def remove_from_project(db, project: str, workload_id: str, missing_ok: bool = False) -> None:
+    # Its schedules go with it, however it leaves the page.
+    from services import schedule_service
+    schedule_service.delete_for(db, project, workload_id)
     try:
         db.delete(PROJECT_WORKLOADS_DB, _pw_id(project, workload_id))
     except HTTPException as e:

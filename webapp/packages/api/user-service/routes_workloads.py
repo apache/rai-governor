@@ -21,8 +21,9 @@ from pydantic import BaseModel, Field
 
 from auth.project_access import check_project, is_admin, member_projects
 from dependencies import get_db, get_logger
-from models.workload import PublishBody, RunWorkloadBody
+from models.workload import PublishBody, RunWorkloadBody, ScheduleBody
 from routes import get_current_user, start_deployment_run
+from services import schedule_service as sched
 from services import workload_service as ws
 from services.rate_limit import per_user
 
@@ -246,3 +247,69 @@ async def run_workload(
         secrets=ws.secret_values(w),
     )
     return {"runId": out["runId"], "status": out["status"], "workloadId": w.id, "project": project}
+
+
+# --- schedules: a project's PMC runs a workload on its page every day or week --
+
+def _schedule_inputs(db, workload_id: str, body: ScheduleBody, user: dict):
+    """The PMC's check, and the inputs to keep: only those set, each held to
+    the run form's rules now, and again at every firing (the workload or the
+    project's defaults may change in between)."""
+    project = _pmc(user, body.project)
+    w, entry = _on_page(db, workload_id, project)
+    given = {k: v for k, v in (body.inputs or {}).items()
+             if v is not None and not (isinstance(v, str) and not v.strip())}
+    ws.resolve_inputs(w, project, given, entry.get("defaults"))
+    return w, given
+
+
+@router.get("/{workload_id}/schedules")
+def list_schedules(
+    workload_id: str,
+    project: str,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    """A workload's schedules on the project's page. Members see them, so
+    they know runs happen; the PMC changes them."""
+    project = _project(user, project)
+    w, _ = _on_page(db, workload_id, project)
+    return {"schedules": [sched.view(s) for s in sched.list_for(db, project, w.id)],
+            "canManage": is_admin(user, project)}
+
+
+@router.post("/{workload_id}/schedules", status_code=201)
+def add_schedule(
+    workload_id: str,
+    body: ScheduleBody,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    w, inputs = _schedule_inputs(db, workload_id, body, user)
+    return sched.view(sched.create(db, w.id, body, inputs, user["uid"]))
+
+
+@router.put("/{workload_id}/schedules/{schedule_id}")
+def change_schedule(
+    workload_id: str,
+    schedule_id: str,
+    body: ScheduleBody,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    w, inputs = _schedule_inputs(db, workload_id, body, user)
+    doc = sched.get(db, schedule_id, body.project, w.id)
+    return sched.view(sched.update(db, doc, body, inputs, user["uid"]))
+
+
+@router.delete("/{workload_id}/schedules/{schedule_id}", status_code=204)
+def delete_schedule(
+    workload_id: str,
+    schedule_id: str,
+    project: str,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    project = _pmc(user, project)
+    sched.get(db, schedule_id, project, workload_id)
+    sched.delete(db, schedule_id)

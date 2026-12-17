@@ -16,6 +16,7 @@ vi.mock('../services/workloadService', () => ({
     projects: vi.fn(), list: vi.fn(), runs: vi.fn(), run: vi.fn(),
     add: vi.fn(), setDefaults: vi.fn(), remove: vi.fn(),
     catalog: vi.fn(), publish: vi.fn(), update: vi.fn(), unpublish: vi.fn(), deployments: vi.fn(),
+    schedules: vi.fn(() => Promise.resolve({ schedules: [], canManage: false })),
   },
 }));
 vi.mock('../services/agentService', () => ({ default: { getDeployments: vi.fn() } }));

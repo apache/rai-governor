@@ -21,13 +21,14 @@ Three levels:
 | Profile and usage | CouchDB `users` | Restricted | Name, email, spend. A user reads their own; only admins change the allowance and usage |
 | Chat sessions | CouchDB `sessions` | Restricted | Owner only |
 | Workers, workload catalogue | CouchDB `gofannon_workers`, `project_workloads` | Internal | |
+| Workload schedules | CouchDB `workload_schedules`, `workload_schedule_firings` | Internal | Cadence and inputs set by a project's PMC; members of the project see them. Fixed inputs are not stored here |
 | Logs | stdout, or CloudWatch/GCP when configured | Internal | Passed through `redact()`; no session cookies or authorization headers. Text that `redact()` fails on is replaced with `[redaction failed]`, never passed through; the first failure is logged, later ones counted |
 
 ## Who sees which fields
 
 - **A user's saved LLM keys:** the user, masked. Calls use the real key.
 - **Fixed inputs:** site admins. Members starting a workload see their own inputs and only the names of the fixed ones.
-- **Run inputs and results:** the run's owner, its project's PMC and site admins (`can_see_run`), who may also stop it. A project's results can hold security findings, so its committers see only the runs they start. A project's data-store records are for its PMC and site admins.
+- **Run inputs and results:** the run's owner, its project's PMC and site admins (`can_see_run`), who may also stop it. A scheduled run's owner is `schedule:<project>`, so only the PMC and site admins see it. A project's results can hold security findings, so its committers see only the runs they start. A project's data-store records are for its PMC and site admins.
 - **Memory:** a run for a project (every workload run) writes to the project's domain, named for it, and reads only that domain and any `MEMORY_OPEN_DOMAINS`, guidance and earlier decisions included. Its PMC and site admins read and review it; committers don't, since it holds findings. A run for no project writes to the shared domains (`MEMORY_DOMAINS`, default `dom-scan`), which only site admins and `MEMORY_WRITERS` read unless listed in `MEMORY_OPEN_DOMAINS`. What earlier runs for no project wrote to `dom-scan`, triage included, isn't moved, and a project's runs don't see it unless `dom-scan` is open. Rules in [memory.md](../memory.md).
 - **Agents, pipelines, deployments, MCP and specs:** only those allowed to run agent code (`AGENT_EXEC_ALLOWED`), since agent config can hold secrets.
 - **Chat:** the same people, since a user without a key of their own chats on the server's keys.

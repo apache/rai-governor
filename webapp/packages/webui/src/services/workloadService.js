@@ -100,6 +100,24 @@ const workloadService = {
     return request(`/runs?${p}`);
   },
 
+  // A project's schedules for a workload on its page: members list them,
+  // the PMC sets, changes and deletes them.
+  schedules(workloadId, project) {
+    return request(`/workloads/${enc(workloadId)}/schedules?project=${enc(project)}`);
+  },
+
+  addSchedule(workloadId, body) {
+    return request(`/workloads/${enc(workloadId)}/schedules`, { method: 'POST', body: JSON.stringify(body) });
+  },
+
+  changeSchedule(workloadId, scheduleId, body) {
+    return request(`/workloads/${enc(workloadId)}/schedules/${enc(scheduleId)}`, { method: 'PUT', body: JSON.stringify(body) });
+  },
+
+  deleteSchedule(workloadId, scheduleId, project) {
+    return request(`/workloads/${enc(workloadId)}/schedules/${enc(scheduleId)}?project=${enc(project)}`, { method: 'DELETE' });
+  },
+
   getRun(runId) {
     return request(`/runs/${enc(runId)}`);
   },
