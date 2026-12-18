@@ -374,3 +374,137 @@ async def test_the_run_log_warns_as_429s_climb_and_sums_them_up(env, monkeypatch
 
 def test_nothing_to_report_is_no_line():
     assert llm_gate.summary(Trace()) is None
+
+
+# --- llmao's two kinds of 429 ------------------------------------------------
+#
+# LiteLLM's key limiter sends retry-after (its window), rate_limit_type and
+# reset_at; llmao labels a full model x-llmao-limit: model.
+
+def _key_limited(retry_after=60, reset_in=None, kind="tokens"):
+    e = _rate_limited()
+    h = {"retry-after": str(retry_after), "rate_limit_type": kind}
+    if reset_in is not None:
+        from datetime import datetime, timezone
+        h["reset_at"] = datetime.fromtimestamp(llm_gate.now() + reset_in, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    e.litellm_response_headers = h
+    return e
+
+
+def _model_full(retry_after=15):
+    e = _rate_limited()
+    e.litellm_response_headers = {"x-llmao-limit": "model", "retry-after": str(retry_after)}
+    return e
+
+
+def test_a_429_says_which_limit():
+    assert llm_gate.limit_kind(_key_limited()) == "key"
+    assert llm_gate.limit_kind(_model_full()) == "model"
+    assert llm_gate.limit_kind(_rate_limited()) == ""
+    assert llm_gate.describe_429(_key_limited(kind="requests")) == "rate_limit_type requests, retry-after 60"
+    assert llm_gate.describe_429(_rate_limited()) == "no limit headers"
+
+
+@pytest.mark.asyncio
+async def test_the_keys_limit_holds_back_every_model_on_the_key(env, monkeypatch, clock, capsys):
+    seen = _scripted(monkeypatch, _key_limited(60, reset_in=75), _Resp())
+    await _call()
+    assert clock[0] >= 75          # reset_at, later than retry-after, wins
+    assert "rate_limit_type tokens" in capsys.readouterr().out
+    assert len(seen) == 2
+    # Inside such a wait, a call to another model on the key waits too.
+    llm_gate.note_429(PROVIDER, MODEL, llm_gate.now(), 60, kind="key")
+    clock.clear()
+    sent = _scripted(monkeypatch, _Resp())
+    await _call(model="qwen3.8-27b")
+    assert clock and clock[0] >= 60 and len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_full_model_holds_back_only_that_model(env, monkeypatch, clock):
+    _scripted(monkeypatch, _model_full(), _Resp())
+    await _call()
+    llm_gate.note_429(PROVIDER, MODEL, llm_gate.now(), 15, kind="model")
+    clock.clear()
+    _scripted(monkeypatch, _Resp())
+    await _call(model="qwen3.8-27b")
+    assert clock == []
+
+
+@pytest.mark.asyncio
+async def test_calls_in_flight_on_the_key_are_capped_across_models(env, monkeypatch):
+    monkeypatch.setattr(llm_gate, "SLOT_POLL", 0.01)
+    monkeypatch.setattr(llm_gate, "MAX_IN_FLIGHT_SPEC", "llmao/*=4,llmao=6")
+    now, most, per = [0], [0], {}
+
+    async def fake(**kwargs):
+        m = kwargs["model"]
+        now[0] += 1
+        per[m] = per.get(m, 0) + 1
+        most[0] = max(most[0], now[0])
+        per[m + "_most"] = max(per.get(m + "_most", 0), per[m])
+        await asyncio.sleep(0.03)
+        now[0] -= 1
+        per[m] -= 1
+        return _Resp()
+
+    monkeypatch.setattr(llm_service.litellm, "acompletion", fake)
+    await asyncio.gather(*[_call(model=m) for m in ["gemma4-26b", "qwen3.8-27b"] * 6])
+    assert most[0] == 6
+    assert per["openai/gemma4-26b_most"] <= 4 and per["openai/qwen3.8-27b_most"] <= 4
+
+
+@pytest.mark.asyncio
+async def test_calls_are_paced_to_the_keys_tokens_a_minute(env, monkeypatch, clock):
+    monkeypatch.setattr(llm_gate, "TOKENS_PER_MINUTE_SPEC", "llmao=100")
+    monkeypatch.setattr(llm_service, "_estimate_tokens", lambda *a: 30)   # + max_tokens 10 = 40
+    sent_at = []
+
+    async def fake(**kwargs):
+        sent_at.append(clock.t["now"])
+        return _Resp()
+
+    monkeypatch.setattr(llm_service.litellm, "acompletion", fake)
+    for _ in range(3):
+        await _call()
+    # Two fit in a minute; the third waits for the first to age out.
+    assert sent_at[1] == sent_at[0] and sent_at[2] - sent_at[0] >= 60
+
+
+@pytest.mark.asyncio
+async def test_calls_are_paced_to_the_keys_requests_a_minute(env, monkeypatch, clock):
+    monkeypatch.setattr(llm_gate, "REQUESTS_PER_MINUTE_SPEC", "llmao=2")
+    sent_at = []
+
+    async def fake(**kwargs):
+        sent_at.append(clock.t["now"])
+        return _Resp()
+
+    monkeypatch.setattr(llm_service.litellm, "acompletion", fake)
+    for _ in range(3):
+        await _call()
+    assert sent_at[2] - sent_at[0] >= 60
+
+
+def test_a_call_bigger_than_the_minute_goes_alone(clock):
+    monkeypatch_key = "llmao@x.minute"
+    assert llm_gate._reserve(monkeypatch_key, 500, 100, 0) == 0
+    assert llm_gate._reserve(monkeypatch_key, 10, 100, 0) > 0
+
+
+@pytest.mark.asyncio
+async def test_llmao_calls_time_out_before_llmao_does(env, monkeypatch, capsys):
+    seen = _scripted(monkeypatch, _Resp())
+    await _call(timeout=2700)
+    assert seen[0]["timeout"].read == 1750
+    assert "lowered to 1750s" in capsys.readouterr().out
+
+
+def test_the_summary_says_how_many_429s_were_the_keys_and_how_long_calls_were_paced():
+    trace = Trace()
+    with bind_trace(trace):
+        llm_gate.note_429(PROVIDER, MODEL, llm_gate.now(), 60, kind="key")
+        llm_gate._count(PROVIDER, "paced", 2)
+        llm_gate._count(PROVIDER, "paced_seconds", 40)
+    assert llm_gate.summary(trace) == ("LLM calls this run: llmao: 1 rate limited (Retry-After on 1, 60s; "
+                                       "1 over the key's limits), paced 2 times for 40s")

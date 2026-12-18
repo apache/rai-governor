@@ -13,6 +13,17 @@ module makes the calls to one model behave as one client:
   LLM_RATE_LIMIT_FIRST_WAIT_SECONDS and doubles to
   LLM_RATE_LIMIT_MAX_WAIT_SECONDS. A 429 to a request sent before the wait
   began doesn't lengthen it: that's the same burst answering late.
+- **Two kinds of 429 from llmao.** ``x-llmao-limit: model``: the model is
+  full, so that model waits. ``rate_limit_type`` (LiteLLM's key limiter:
+  requests or tokens a minute, or requests at once): the key is over its
+  tier, so every model on the key waits until ``retry-after``/``reset_at``.
+  A 429 with neither is the provider's own, and holds back its model.
+- **The key's own limits.** ``LLM_MAX_IN_FLIGHT`` can also cap a
+  provider's calls in flight on one key across all its models
+  (``llmao=8``), and ``LLM_TOKENS_PER_MINUTE`` / ``LLM_REQUESTS_PER_MINUTE``
+  pace them: a call counts its prompt plus max_tokens against the last
+  minute and waits rather than go over. Ask llmao's operator for the key's
+  numbers; they change at runtime.
 - **Breakers.** LLM_CIRCUIT_FAILURES connection failures in a row to a
   provider, or timeouts in a row from a model, and calls to it fail at once
   for LLM_CIRCUIT_COOLDOWN_SECONDS, with an error that says which.
@@ -54,6 +65,10 @@ CIRCUIT_COOLDOWN = float(os.getenv("LLM_CIRCUIT_COOLDOWN_SECONDS", "120"))
 # model's own entry wins, then what its provider's catalog publishes
 # (model config "max_in_flight"), then the provider's wildcard.
 MAX_IN_FLIGHT_SPEC = os.getenv("LLM_MAX_IN_FLIGHT", "llmao/*=4")
+# "provider=N", comma separated: the key's limits per rolling minute. Unset
+# is no pacing.
+TOKENS_PER_MINUTE_SPEC = os.getenv("LLM_TOKENS_PER_MINUTE", "")
+REQUESTS_PER_MINUTE_SPEC = os.getenv("LLM_REQUESTS_PER_MINUTE", "")
 # Warn in the run log when a run sees this many 429s from one provider
 # within RATE_WARN_SPAN seconds.
 RATE_WARN_COUNT = int(os.getenv("LLM_429_WARN_COUNT", "20"))
@@ -115,9 +130,9 @@ def _utc(ts: float) -> str:
 
 # --- in flight ----------------------------------------------------------------
 
-def _spec() -> Dict[str, int]:
+def _spec(text: Optional[str] = None) -> Dict[str, int]:
     out = {}
-    for part in MAX_IN_FLIGHT_SPEC.split(","):
+    for part in (MAX_IN_FLIGHT_SPEC if text is None else text).split(","):
         key, _, n = part.strip().partition("=")
         if key and n.strip().isdigit():
             out[key.strip()] = int(n)
@@ -134,19 +149,24 @@ def max_in_flight(provider: str, model: str, model_config: Optional[Dict[str, An
     return spec.get(f"{provider}/*", 0)
 
 
-class Slot:
-    """One of a model's in-flight places, held until release()."""
+def max_in_flight_on_key(provider: str) -> int:
+    """The provider's calls in flight on one key, all models together (0: no cap)."""
+    return _spec().get(provider, 0)
 
-    def __init__(self, f=None):
-        self._f = f
+
+class Slot:
+    """Places in flight (a model's, and its key's), held until release()."""
+
+    def __init__(self, *files):
+        self._files = list(files)
 
     def release(self) -> None:
-        if self._f is not None:
+        files, self._files = self._files, []
+        for f in files:
             try:
-                fcntl.flock(self._f, fcntl.LOCK_UN)
+                fcntl.flock(f, fcntl.LOCK_UN)
             finally:
-                self._f.close()
-                self._f = None
+                f.close()
 
 
 def _try_slot(key: str, limit: int) -> Optional[Slot]:
@@ -160,21 +180,41 @@ def _try_slot(key: str, limit: int) -> Optional[Slot]:
     return None
 
 
-async def take_slot(provider: str, model: str, limit: int) -> Slot:
-    """A place among the model's ``limit`` calls in flight; waits for one."""
-    if limit <= 0:
+def _try_slots(wanted) -> Optional[Slot]:
+    """A place under every (key, limit) in ``wanted``, or none at all: a
+    call never holds one place while it waits for another."""
+    got = []
+    for key, limit in wanted:
+        one = _try_slot(key, limit)
+        if one is None:
+            for g in got:
+                g.release()
+            return None
+        got.append(one)
+    files = [f for g in got for f in g._files]
+    for g in got:
+        g._files = []
+    return Slot(*files)
+
+
+async def take_slot(provider: str, model: str, limit: int, key_limit: int = 0, who: str = "") -> Slot:
+    """A place among the model's ``limit`` calls in flight, and among the
+    key's ``key_limit`` across all the provider's models; waits for both."""
+    wanted = [(k, n) for k, n in ((f"{provider}/{model}", limit),
+                                  (_backoff_key(provider, "*", who) + ".inflight", key_limit)) if n > 0]
+    if not wanted:
         return Slot()
     key = f"{provider}/{model}"
-    got = _try_slot(key, limit)
+    got = _try_slots(wanted)
     if got is not None:
         return got
     started = time.monotonic()
-    print(f"  {key}: {limit} calls already in flight; this one waits its turn", flush=True)
+    print(f"  {key}: as many calls in flight as it, or its key, admits; this one waits its turn", flush=True)
     from services.cancel_token import check_should_stop
     while got is None:
         check_should_stop()
         await asyncio.sleep(SLOT_POLL * random.uniform(0.5, 1.5))
-        got = _try_slot(key, limit)
+        got = _try_slots(wanted)
     waited = time.monotonic() - started
     _count(provider, "queued", 1)
     _count(provider, "queued_seconds", waited)
@@ -183,20 +223,67 @@ async def take_slot(provider: str, model: str, limit: int) -> Slot:
 
 # --- 429 ----------------------------------------------------------------------
 
+def header(exc: BaseException, name: str) -> Optional[str]:
+    """A response header from a litellm exception, by name, any case. litellm
+    may pass a provider's header on as ``llm_provider-<name>``."""
+    for headers in (getattr(exc, "litellm_response_headers", None),
+                    getattr(getattr(exc, "response", None), "headers", None)):
+        if not headers:
+            continue
+        try:
+            items = dict(headers).items()
+        except Exception:
+            continue
+        for k, v in items:
+            k = str(k).lower()
+            if k in (name, f"llm_provider-{name}") and v is not None:
+                return str(v).strip()
+    return None
+
+
+def limit_kind(exc: BaseException) -> str:
+    """Which limit a 429 is: "model" (llmao says the model is full), "key"
+    (LiteLLM's limiter: the key's requests or tokens a minute, or requests
+    at once, across all models) or "" (no label: the provider's own, or
+    llmao's model limit before it labelled it)."""
+    label = (header(exc, "x-llmao-limit") or "").lower()
+    if label in ("model", "key"):
+        return label
+    return "key" if header(exc, "rate_limit_type") else ""
+
+
+def describe_429(exc: BaseException) -> str:
+    """The limit headers of a 429, for the run log."""
+    parts = []
+    for name in ("x-llmao-limit", "rate_limit_type", "retry-after", "reset_at"):
+        v = header(exc, name)
+        parts.append(f"{name} {v}" if v is not None else None)
+    got = [p for p in parts if p]
+    return ", ".join(got) if got else "no limit headers"
+
+
+def reset_in(exc: BaseException) -> Optional[float]:
+    """Seconds until ``reset_at`` (LiteLLM: "2026-12-18 01:15:00 UTC")."""
+    v = header(exc, "reset_at")
+    if not v:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            when = datetime.strptime(v, fmt).replace(tzinfo=timezone.utc)
+            return max(0.0, when.timestamp() - now())
+        except ValueError:
+            pass
+    try:
+        return max(0.0, float(v) - now())
+    except ValueError:
+        return None
+
+
 def retry_after(exc: BaseException) -> Optional[float]:
     """Seconds the provider asked for in Retry-After, seconds or an HTTP date."""
-    headers = getattr(exc, "litellm_response_headers", None)
-    if not headers:
-        headers = getattr(getattr(exc, "response", None), "headers", None)
-    if not headers:
-        return None
-    try:
-        value = next((v for k, v in dict(headers).items() if str(k).lower() == "retry-after"), None)
-    except Exception:
-        return None
+    value = header(exc, "retry-after")
     if value is None:
         return None
-    value = str(value).strip()
     try:
         return max(0.0, float(value))
     except ValueError:
@@ -209,7 +296,7 @@ def retry_after(exc: BaseException) -> Optional[float]:
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
-    return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    return max(0.0, when.timestamp() - now())
 
 
 def backoff(level: int) -> float:
@@ -224,10 +311,12 @@ def _backoff_key(provider: str, model: str, who: str = "") -> str:
     return f"{provider}/{model}" + (f"@{who}" if who else "")
 
 
-def note_429(provider: str, model: str, sent_at: float, asked: Optional[float], who: str = "") -> float:
+def note_429(provider: str, model: str, sent_at: float, asked: Optional[float], who: str = "",
+             kind: str = "") -> float:
     """Record a 429 to a request sent at ``sent_at`` (now()); returns
-    when calls to the model may go again (now())."""
-    key = _backoff_key(provider, model, who)
+    when calls to the model may go again (now()). ``kind`` "key" holds back
+    every model on the key instead of this one."""
+    key = _backoff_key(provider, "*" if kind == "key" else model, who)
     t = now()
     with _locked(key):
         s = _read(key)
@@ -243,6 +332,7 @@ def note_429(provider: str, model: str, sent_at: float, asked: Optional[float], 
             until = t + asked
             _write(key, {**s, "until": until})
     _count(provider, "rate_limited", 1)
+    _count(provider, {"key": "key_limited", "model": "model_full"}.get(kind, "unlabelled"), 1)
     _count(provider, "retry_after" if asked is not None else "retry_after_missing", asked if asked is not None else 1)
     _rate_warning(provider, key)
     return until
@@ -251,7 +341,8 @@ def note_429(provider: str, model: str, sent_at: float, asked: Optional[float], 
 def note_ok(provider: str, model: str, who: str = "") -> None:
     """A call to the model was answered: its 429 streak and timeouts end, and
     so do its provider's connection failures."""
-    for key in (_backoff_key(provider, model, who), f"model:{provider}/{model}", f"provider:{provider}"):
+    for key in (_backoff_key(provider, model, who), _backoff_key(provider, "*", who),
+                f"model:{provider}/{model}", f"provider:{provider}"):
         s = _read(key)
         if s.get("level") or s.get("failures"):
             with _locked(key):
@@ -261,7 +352,64 @@ def note_ok(provider: str, model: str, who: str = "") -> None:
 
 def model_wait(provider: str, model: str, who: str = "") -> float:
     """Seconds until calls to the model may go again; 0 when they may now."""
-    return max(0.0, float(_read(_backoff_key(provider, model, who)).get("until") or 0) - now())
+    until = max(float(_read(_backoff_key(provider, m, who)).get("until") or 0) for m in (model, "*"))
+    return max(0.0, until - now())
+
+
+# --- the key's minute -----------------------------------------------------------
+
+def minute_limits(provider: str) -> tuple:
+    """(tokens, requests) a minute the key may send to the provider; 0 is no limit."""
+    return _spec(TOKENS_PER_MINUTE_SPEC).get(provider, 0), _spec(REQUESTS_PER_MINUTE_SPEC).get(provider, 0)
+
+
+def _reserve(key: str, tokens: int, tpm: int, rpm: int) -> float:
+    """Count a request of ``tokens`` against the last minute and return 0, or
+    return how long until it would fit, counting nothing."""
+    t = now()
+    with _locked(key):
+        s = _read(key)
+        sent = [(float(a), int(b)) for a, b in s.get("sent") or [] if t - float(a) < 60.0]
+        used = sum(b for _, b in sent)
+        # A call bigger than the whole minute goes alone rather than never.
+        fits_tokens = not tpm or used + tokens <= tpm or not sent
+        fits_requests = not rpm or len(sent) < rpm
+        if fits_tokens and fits_requests:
+            _write(key, {**s, "sent": [*sent, (t, tokens)]})
+            return 0.0
+    # The wait until enough of the minute's oldest requests age out.
+    need_tokens = used + tokens - tpm if tpm else 0
+    need_requests = len(sent) - rpm + 1 if rpm else 0
+    freed_tokens, i = 0, 0
+    while i < len(sent) and (freed_tokens < need_tokens or i < need_requests):
+        freed_tokens += sent[i][1]
+        i += 1
+    return max(0.5, sent[max(0, i - 1)][0] + 60.0 - t)
+
+
+async def pace(provider: str, who: str, tokens: int) -> float:
+    """Wait until the key's last minute has room for ``tokens``, then count
+    them. Returns the seconds waited."""
+    tpm, rpm = minute_limits(provider)
+    if not tpm and not rpm:
+        return 0.0
+    key = _backoff_key(provider, "*", who) + ".minute"
+    waited = 0.0
+    wait = _reserve(key, tokens, tpm, rpm)
+    if wait:
+        print(f"  {provider}: this key's minute is full ({tpm or '-'} tokens, {rpm or '-'} requests); "
+              f"a call of about {tokens:,} tokens waits {wait:.0f}s", flush=True)
+    from services.cancel_token import check_should_stop
+    while wait:
+        slept = wait + random.uniform(0, 1)
+        await asyncio.sleep(slept)
+        waited += slept
+        check_should_stop()
+        wait = _reserve(key, tokens, tpm, rpm)
+    if waited:
+        _count(provider, "paced", 1)
+        _count(provider, "paced_seconds", waited)
+    return waited
 
 
 # --- breakers -----------------------------------------------------------------
@@ -396,11 +544,15 @@ def summary(trace) -> Optional[str]:
             ra = c.get("retry_after") or []
             span = (f"{min(ra):g}s" if min(ra) == max(ra) else f"{min(ra):g}-{max(ra):g}s") if ra else ""
             asked = f"Retry-After on {len(ra)}" + (f", {span}" if span else "")
+            if c.get("key_limited"):
+                asked += f"; {c['key_limited']:.0f} over the key's limits"
             bits.append(f"{c['rate_limited']:.0f} rate limited ({asked})")
         if c.get("timeouts"):
             bits.append(f"{c['timeouts']:.0f} timeouts")
         if c.get("connect_failures"):
             bits.append(f"{c['connect_failures']:.0f} connection failures")
+        if c.get("paced"):
+            bits.append(f"paced {c['paced']:.0f} times for {c.get('paced_seconds', 0):.0f}s")
         if c.get("queued"):
             bits.append(f"queued {c['queued']:.0f} times for {c.get('queued_seconds', 0):.0f}s")
         if bits:

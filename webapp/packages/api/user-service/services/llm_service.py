@@ -804,6 +804,14 @@ async def _prepare_request(
 
     # Set timeout for the LLM call
     effective_timeout = timeout or _params_timeout or DEFAULT_LLM_TIMEOUT
+    # llmao gives a request 1800s and never retries it; a longer client
+    # timeout would only see llmao's error instead of tripping the model's
+    # breaker (services/llm_gate) on a hung server.
+    _max_timeout = provider_cfg.get("max_timeout")
+    if _max_timeout and effective_timeout > _max_timeout:
+        print(f"  {provider}/{model}: timeout {effective_timeout:g}s lowered to {_max_timeout:g}s, "
+              f"under what {provider} allows a request", flush=True)
+        effective_timeout = _max_timeout
     kwargs["timeout"] = _http_timeout(effective_timeout)
     # Governor's loop below is the only retry. Left at its default, the
     # openai client under litellm (llmao, OpenAI, OpenRouter) retried every
@@ -905,6 +913,16 @@ def _apply_completion_reasoning(req: _LLMRequest) -> None:
         req.kwargs['reasoning_effort'] = req.reasoning_effort
 
 
+def _estimate_tokens(model_string: str, kwargs: Dict[str, Any]) -> int:
+    """The prompt's tokens, near enough to pace by: litellm's count, or a
+    character count over four when it can't count this model's."""
+    messages = kwargs.get("messages") or []
+    try:
+        return int(litellm.token_counter(model=model_string, messages=messages))
+    except Exception:
+        return len(json.dumps(messages, default=str)) // 4
+
+
 def _charge_usage(req: _LLMRequest, response_obj: Any) -> None:
     """Add the call's cost to the user's spend, when it can be read."""
     if not (req.user_service and req.user_id):
@@ -974,6 +992,12 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str,
     in_flight = llm_gate.max_in_flight(provider, model, model_config)
     # A 429 to a user's own key holds back only that key's calls.
     who = hashlib.sha256(api_key.encode()).hexdigest()[:12] if isinstance(api_key, str) and api_key else ""
+    in_flight_on_key = llm_gate.max_in_flight_on_key(provider)
+    # What each attempt counts against the key's tokens a minute: the
+    # prompt and the most it may answer. Worked out only when paced.
+    call_tokens = 0
+    if any(llm_gate.minute_limits(provider)):
+        call_tokens = _estimate_tokens(model_string, kwargs) + int(kwargs.get("max_tokens") or 0)
     # Time this call has spent waiting out 429s, its own and its model's.
     rate_limit_waited = 0.0
 
@@ -1046,10 +1070,11 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str,
             rate_limit_waited += slept
             check_should_stop()
             wait = llm_gate.model_wait(provider, model, who)
-        slot = await llm_gate.take_slot(provider, model, in_flight)
+        slot = await llm_gate.take_slot(provider, model, in_flight, in_flight_on_key, who)
         try:
             # A breaker may have opened while this call waited.
             llm_gate.check(provider, model)
+            await llm_gate.pace(provider, who, call_tokens)
         except BaseException:
             slot.release()
             raise
@@ -1112,14 +1137,22 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str,
         except litellm.RateLimitError as e:
             last_exception = e
             llm_gate.note_reachable(provider)
+            # llmao labels which limit: the model is full (that model
+            # waits), or the key is over its tier, which counts all models
+            # together (every model on the key waits).
+            kind = llm_gate.limit_kind(e)
             asked = llm_gate.retry_after(e)
-            until = llm_gate.note_429(provider, model, sent_at, asked, who)
+            if kind == "key":
+                reset = llm_gate.reset_in(e)
+                if reset is not None:
+                    asked = max(asked or 0.0, reset)
+            until = llm_gate.note_429(provider, model, sent_at, asked, who, kind)
             wait = max(0.0, until - llm_gate.now())
             rate_limit_attempts_used += 1
+            held_back = f"every {provider} model on this key" if kind == "key" else "calls to it"
             print(
-                f"  429 (rate limited) on attempt {attempt + 1} for {model_string}; "
-                f"Retry-After {'%gs' % asked if asked is not None else 'not sent'}; "
-                f"calls to it wait {wait:.0f}s "
+                f"  429 (rate limited) on attempt {attempt + 1} for {model_string} "
+                f"({llm_gate.describe_429(e)}); {held_back} wait {wait:.0f}s "
                 f"(retry {rate_limit_attempts_used}/{MAX_RATE_LIMIT_RETRIES})",
                 flush=True,
             )

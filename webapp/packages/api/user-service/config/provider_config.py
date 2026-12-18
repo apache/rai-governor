@@ -1,3 +1,4 @@
+import os
 from .bedrock import models as bedrock_models
 from .anthropic_1p import models as anthropic_1p_models
 from .llmao import models as llmao_models
@@ -84,6 +85,8 @@ PROVIDER_CONFIG = {
         "litellm_provider_prefix": "openai",
         "api_base_env_var": "LLMAO_API_BASE",
         "api_key_env_var": "LLMAO_API_KEY",
+        # llmao gives each request up to 1800s; keep calls under it.
+        "max_timeout": float(os.getenv("LLMAO_MAX_TIMEOUT_SECONDS", "1750")),
         "models": llmao_models,
     },
     "openrouter": {
