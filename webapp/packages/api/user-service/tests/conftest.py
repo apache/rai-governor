@@ -50,6 +50,14 @@ def _fresh_rate_limits():
     limiter.clear()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_llm_gate(tmp_path, monkeypatch):
+    """The LLM gate's backoffs, breakers and slots are files shared by the
+    worker processes; each test gets its own directory of them."""
+    from services import llm_gate
+    monkeypatch.setattr(llm_gate, "GATE_DIR", str(tmp_path / "llm-gate"))
+
+
 @pytest.fixture
 def app():
     """Create a FastAPI test application instance."""

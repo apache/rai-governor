@@ -533,6 +533,7 @@ async def _execute_agent_code(
     # via contextvar so the LLM/data-store wrappers can emit without
     # threading the collector through every signature.
     if trace is not None:
+        _top_level = trace._depth == 0
         _agent_start_ms = trace.agent_start(
             agent_name=agent_name or "unknown",
             agent_id=None,
@@ -554,6 +555,9 @@ async def _execute_agent_code(
                     outcome="error",
                 )
                 raise
+            finally:
+                if _top_level:
+                    _report_llm_pressure(trace)
     else:
         with _env_overlay(_overlay):
             result = await run_function(input_dict=input_dict, tools=tools)
@@ -562,6 +566,21 @@ async def _execute_agent_code(
     # the sandbox UI can render the live timeline. Callers that don't want
     # ops (run_deployed_agent, nested agent calls) can discard the second tuple.
     return result, data_store_ops_log
+
+
+def _report_llm_pressure(trace) -> None:
+    """The run's 429s, timeouts, connection failures and queueing, per
+    provider (services/llm_gate), as one line in its log."""
+    from services import llm_gate
+    try:
+        line = llm_gate.summary(trace)
+    except Exception:
+        return
+    if line:
+        trace.log(level="WARNING" if "rate limited" in line or "failures" in line else "INFO",
+                  message=line, logger_name="llm_gate")
+        get_observability_service().log(event_type="llm_run_pressure", message=line, level="INFO",
+                                        metadata={"run_id": getattr(trace, "run_id", None)})
 
 
 async def process_chat(ticket_id: str, request: ChatRequest, user: dict, req: Request):

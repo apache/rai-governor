@@ -89,10 +89,30 @@ def _scripted_acompletion(*outcomes):
 
 
 # --- Rate-limit retry: happy path -----------------------------------------
+#
+# The waits are services/llm_gate.py's: shared by every call to the model,
+# Retry-After when sent and never less than 15, 30, 60, ... seconds. The
+# clock below moves only when the code sleeps.
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock that moves only by the sleeps; returns the list of them."""
+    from services import llm_gate
+    t = {"now": 1_000_000.0}
+    sleeps = []
+
+    async def fake_sleep(duration):
+        sleeps.append(duration)
+        t["now"] += duration
+
+    monkeypatch.setattr(llm_gate, "now", lambda: t["now"])
+    monkeypatch.setattr(llm_service.asyncio, "sleep", fake_sleep)
+    return sleeps
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_retry_eventually_succeeds(monkeypatch):
+async def test_rate_limit_retry_eventually_succeeds(monkeypatch, clock):
     """Two RateLimitErrors followed by a success should retry, sleep, and return.
 
     Verifies:
@@ -108,13 +128,7 @@ async def test_rate_limit_retry_eventually_succeeds(monkeypatch):
         _DummyResponse("hello after retries", total_cost=2.5),
     )
 
-    sleep_calls = []
-
-    async def fake_sleep(duration):
-        sleep_calls.append(duration)
-
     monkeypatch.setattr(llm_service.litellm, "acompletion", acompletion)
-    monkeypatch.setattr(llm_service.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(llm_service, "get_observability_service", lambda: Mock())
 
     user_service = Mock()
@@ -130,8 +144,8 @@ async def test_rate_limit_retry_eventually_succeeds(monkeypatch):
 
     assert content == "hello after retries"
     assert acompletion.state["n"] == 3, "should call acompletion 3 times (2 failures + 1 success)"
-    assert len(sleep_calls) == 2, "should sleep once between each retry"
-    assert sleep_calls[0] <= sleep_calls[1], "exponential backoff should not decrease"
+    assert len(clock) == 2, "should sleep once between each retry"
+    assert 15 <= clock[0] <= clock[1], "backoff starts at 15s and does not decrease"
     user_service.add_usage.assert_called_once_with("user-1", 2.5, basic_info=None)
 
 
@@ -139,7 +153,7 @@ async def test_rate_limit_retry_eventually_succeeds(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_retry_exhausts_and_reraises(monkeypatch):
+async def test_rate_limit_retry_exhausts_and_reraises(monkeypatch, clock):
     """Persistent RateLimitError should retry MAX_RATE_LIMIT_RETRIES times then re-raise.
 
     Verifies:
@@ -161,7 +175,6 @@ async def test_rate_limit_retry_exhausts_and_reraises(monkeypatch):
 
     observability = Mock()
     monkeypatch.setattr(llm_service.litellm, "acompletion", acompletion)
-    monkeypatch.setattr(llm_service.asyncio, "sleep", AsyncMock())
     monkeypatch.setattr(llm_service, "get_observability_service", lambda: observability)
 
     user_service = Mock()
@@ -187,28 +200,21 @@ async def test_rate_limit_retry_exhausts_and_reraises(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_backoff_is_exponential_with_jitter(monkeypatch):
-    """Backoff durations should follow 2^n + uniform(0, n+1), clamped to the cap.
+async def test_rate_limit_backoff_is_exponential_with_jitter(monkeypatch, clock):
+    """Waits double from LLM_RATE_LIMIT_FIRST_WAIT_SECONDS (15s).
 
-    Mocks ``random.uniform`` to return its lower bound (0) so the math is
-    deterministic. Expected sleeps: 2^0=1, 2^1=2, 2^2=4, 2^3=8, 2^4=16.
+    Mocks ``random.uniform`` to return its lower bound so the math is
+    deterministic. Expected sleeps: 15, 30, 60, 120, 240.
     """
     monkeypatch.setattr(llm_service, "MAX_RATE_LIMIT_RETRIES", 5)
-    monkeypatch.setattr(llm_service, "RATE_LIMIT_BACKOFF_CAP_SECONDS", 60)
-    monkeypatch.setattr(llm_service.random, "uniform", lambda _lo, _hi: 0)
+    monkeypatch.setattr(llm_service.random, "uniform", lambda lo, _hi: lo)
 
     acompletion = _scripted_acompletion(
         *[_make_rate_limit_error(f"429 #{i}") for i in range(5)],
         _DummyResponse("eventually", total_cost=0.0),
     )
 
-    sleep_durations = []
-
-    async def fake_sleep(duration):
-        sleep_durations.append(duration)
-
     monkeypatch.setattr(llm_service.litellm, "acompletion", acompletion)
-    monkeypatch.setattr(llm_service.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(llm_service, "get_observability_service", lambda: Mock())
 
     await llm_service.call_llm(
@@ -220,29 +226,24 @@ async def test_rate_limit_backoff_is_exponential_with_jitter(monkeypatch):
         user_id="user-3",
     )
 
-    assert sleep_durations == [1.0, 2.0, 4.0, 8.0, 16.0]
+    assert clock == [15.0, 30.0, 60.0, 120.0, 240.0]
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_backoff_clamped_to_cap(monkeypatch):
-    """When 2^n exceeds the configured cap, sleep should clamp to the cap."""
+async def test_rate_limit_backoff_clamped_to_cap(monkeypatch, clock):
+    """Past LLM_RATE_LIMIT_MAX_WAIT_SECONDS the wait stays at it."""
+    from services import llm_gate
     monkeypatch.setattr(llm_service, "MAX_RATE_LIMIT_RETRIES", 8)
-    monkeypatch.setattr(llm_service, "RATE_LIMIT_BACKOFF_CAP_SECONDS", 10)
+    monkeypatch.setattr(llm_gate, "RATE_LIMIT_MAX_WAIT", 50)
     # Zero jitter so we can read the cap behavior cleanly.
-    monkeypatch.setattr(llm_service.random, "uniform", lambda _lo, _hi: 0)
+    monkeypatch.setattr(llm_service.random, "uniform", lambda lo, _hi: lo)
 
     acompletion = _scripted_acompletion(
-        *[_make_rate_limit_error(f"429 #{i}") for i in range(8)],
+        *[_make_rate_limit_error(f"429 #{i}") for i in range(6)],
         _DummyResponse("eventually", total_cost=0.0),
     )
 
-    sleep_durations = []
-
-    async def fake_sleep(duration):
-        sleep_durations.append(duration)
-
     monkeypatch.setattr(llm_service.litellm, "acompletion", acompletion)
-    monkeypatch.setattr(llm_service.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(llm_service, "get_observability_service", lambda: Mock())
 
     await llm_service.call_llm(
@@ -254,9 +255,7 @@ async def test_rate_limit_backoff_clamped_to_cap(monkeypatch):
         user_id="user-4",
     )
 
-    # Raw curve would be [1, 2, 4, 8, 16, 32, 64, 128]; cap at 10 means everything
-    # from attempt 4 (16) onward is clamped to 10.
-    assert sleep_durations == [1.0, 2.0, 4.0, 8.0, 10.0, 10.0, 10.0, 10.0]
+    assert clock == [15.0, 30.0, 50.0, 50.0, 50.0, 50.0]
 
 
 # --- Rate-limit retry: disable via env override ---------------------------

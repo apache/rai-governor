@@ -199,12 +199,13 @@ async def lifespan(app: FastAPI):
         # llmao's models and what each is (config/llmao): asked at startup,
         # then every LLMAO_MODELS_REFRESH_SECONDS. A failed ask keeps what
         # there is; only a deployment with llmao configured asks at all.
-        from config.llmao import refresh
+        from config.llmao import refresh, refresh_wait
         from config.provider_config import PROVIDER_CONFIG
         every = float(os.getenv("LLMAO_MODELS_REFRESH_SECONDS", "300"))
         while True:
             try:
-                await asyncio.sleep(every)
+                # Longer while llmao doesn't answer (config/llmao refresh_wait).
+                await asyncio.sleep(refresh_wait(every))
                 await asyncio.to_thread(refresh, PROVIDER_CONFIG["llmao"])
             except asyncio.CancelledError:
                 raise

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 from dataclasses import dataclass
 import os
@@ -20,6 +21,7 @@ from services.litellm_logger import ensure_litellm_logging
 from services.observability_service import get_observability_service
 from services.user_service import UserService
 from services.cancel_token import check_should_stop  # ISSUE-007
+from services import llm_gate
 
 ensure_litellm_logging()
 
@@ -148,12 +150,17 @@ MAX_TIMEOUT_RETRIES = int(os.getenv("LLM_TIMEOUT_RETRIES", "2"))
 MAX_AUTH_REMINT_RETRIES = int(os.getenv("LLM_AUTH_REMINT_RETRIES", "1"))
 
 # Max retries on rate-limit / 429. Override with LLM_RATE_LIMIT_RETRIES.
-# Bedrock and OpenAI both throttle on a per-minute token-bucket, so this
-# needs real backoff with jitter — an immediate retry just hits the same
-# empty bucket. Five attempts with exponential backoff (1, 2, 4, 8, 16s
-# + jitter) gives roughly 30 seconds of patience per call, enough to
-# ride through most quota refills.
+# How long each wait is, and that one 429 holds back every call to the
+# model, is services/llm_gate.py: Retry-After, and never less than 15, 30,
+# 60, 120, 240s (+ jitter), within LLM_RATE_LIMIT_WINDOW_SECONDS a call.
+# Quick retries got this host blocked by llmao (2,500 429s ignored).
 MAX_RATE_LIMIT_RETRIES = int(os.getenv("LLM_RATE_LIMIT_RETRIES", "5"))
+
+# Retries when the provider can't be reached at all (refused, or a connect
+# timeout: what a firewall's DROP looks like). Few and quick: a slow model
+# is a timeout, not this. After them, or once LLM_CIRCUIT_FAILURES in a row
+# open the provider's breaker, the call fails with "cannot reach <provider>".
+MAX_CONNECT_RETRIES = int(os.getenv("LLM_CONNECT_RETRIES", "1"))
 
 # Max retries on provider overload (HTTP 529 overloaded_error). Distinct from
 # rate-limit: 529 is the provider saying "too busy right now", not a quota
@@ -798,6 +805,11 @@ async def _prepare_request(
     # Set timeout for the LLM call
     effective_timeout = timeout or _params_timeout or DEFAULT_LLM_TIMEOUT
     kwargs["timeout"] = _http_timeout(effective_timeout)
+    # Governor's loop below is the only retry. Left at its default, the
+    # openai client under litellm (llmao, OpenAI, OpenRouter) retried every
+    # attempt twice more on its own: three 429s, three connects or three
+    # full timeouts for each one counted here.
+    kwargs["max_retries"] = 0
 
     if user_service is None:
         user_service = get_user_service(get_database_service(settings))
@@ -907,8 +919,15 @@ def _charge_usage(req: _LLMRequest, response_obj: Any) -> None:
         )
 
 
-async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str):
+async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str,
+                                   held: Optional[List[Any]] = None):
     """Run ``make_attempt()`` under the retry policy and return its result.
+
+    Each attempt first passes services/llm_gate: the provider's and model's
+    breakers, the model's 429 backoff, and a place among its calls in
+    flight, released when the attempt ends. With ``held``, a successful
+    attempt's place is appended to it instead, for the caller to release
+    (a stream still being read is still in flight).
 
     ``make_attempt`` is an async callable that makes one request with
     ``req.kwargs`` (read at call time: an auth re-mint replaces the key).
@@ -944,12 +963,51 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str)
         + MAX_OVERLOADED_RETRIES
         + MAX_AUTH_REMINT_RETRIES
         + MAX_UNROUTED_MODEL_RETRIES
+        + MAX_CONNECT_RETRIES
     )
     timeout_attempts_used = 0
     unrouted_attempts_used = 0
     rate_limit_attempts_used = 0
     overloaded_attempts_used = 0
     auth_remint_attempts_used = 0
+    connect_attempts_used = 0
+    in_flight = llm_gate.max_in_flight(provider, model, model_config)
+    # A 429 to a user's own key holds back only that key's calls.
+    who = hashlib.sha256(api_key.encode()).hexdigest()[:12] if isinstance(api_key, str) and api_key else ""
+    # Time this call has spent waiting out 429s, its own and its model's.
+    rate_limit_waited = 0.0
+
+    def _rate_limit_give_up(e, why: str):
+        observability = get_observability_service()
+        observability.log_exception(
+            e,
+            user_id=user_id,
+            metadata={
+                "context": context,
+                "model": kwargs.get('model'),
+                "provider": provider,
+                "tools": kwargs.get('tools'),
+                "rate_limit_retries_exhausted": MAX_RATE_LIMIT_RETRIES,
+                "rate_limit_waited_seconds": round(rate_limit_waited),
+                "why": why,
+            }
+        )
+
+    async def _connect_failed(e) -> None:
+        """Count it; raise ProviderUnavailable when the provider's breaker is
+        open or this call's few retries are spent; else wait briefly."""
+        nonlocal connect_attempts_used
+        detail = llm_gate.connect_detail(e, LLM_CONNECT_TIMEOUT)
+        reason = llm_gate.note_failure(provider, None, detail)
+        if reason:
+            raise llm_gate.ProviderUnavailable(reason) from e
+        if connect_attempts_used >= MAX_CONNECT_RETRIES:
+            raise llm_gate.ProviderUnavailable(f"cannot reach {provider}: {detail}") from e
+        connect_attempts_used += 1
+        wait = 2.0 * connect_attempts_used + random.uniform(0, 1)
+        print(f"  cannot reach {provider} for {model_string} ({detail}); "
+              f"trying again in {wait:.0f}s ({connect_attempts_used}/{MAX_CONNECT_RETRIES})", flush=True)
+        await asyncio.sleep(wait)
 
     async def _refresh_bearer_token_if_needed() -> None:
         """Re-mint the bearer before a retry.
@@ -973,8 +1031,35 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str)
         )
 
     for attempt in range(max_attempts):
+        llm_gate.check(provider, model)
+        wait = llm_gate.model_wait(provider, model, who)
+        while wait > 0:
+            if rate_limit_waited + wait > llm_gate.RATE_LIMIT_WINDOW:
+                err = last_exception or litellm.RateLimitError(
+                    message=f"{model_string} has been rate limited for longer than this call waits",
+                    llm_provider=provider, model=model)
+                _rate_limit_give_up(err, "model backoff outlasts the window")
+                raise err
+            print(f"  {model_string} was rate limited; calls to it wait {wait:.0f}s", flush=True)
+            slept = wait + random.uniform(0, 2)
+            await asyncio.sleep(slept)
+            rate_limit_waited += slept
+            check_should_stop()
+            wait = llm_gate.model_wait(provider, model, who)
+        slot = await llm_gate.take_slot(provider, model, in_flight)
         try:
-            return await make_attempt()
+            # A breaker may have opened while this call waited.
+            llm_gate.check(provider, model)
+        except BaseException:
+            slot.release()
+            raise
+        sent_at = llm_gate.now()
+        try:
+            try:
+                result = await make_attempt()
+            except BaseException:
+                slot.release()
+                raise
         except litellm.AuthenticationError as e:
             # Bedrock rejects an expired presigned token as an auth
             # error. The cached bearer is poisoned for this whole
@@ -1001,6 +1086,13 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str)
             raise
         except litellm.Timeout as e:
             last_exception = e
+            if llm_gate.is_connect_failure(e):
+                await _connect_failed(e)
+                continue
+            llm_gate.note_reachable(provider)
+            reason = llm_gate.note_failure(provider, model, "")
+            if reason:
+                raise llm_gate.ProviderUnavailable(reason) from e
             if timeout_attempts_used < MAX_TIMEOUT_RETRIES:
                 timeout_attempts_used += 1
                 wait_secs = 5 * timeout_attempts_used
@@ -1019,49 +1111,44 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str)
             raise
         except litellm.RateLimitError as e:
             last_exception = e
-            if rate_limit_attempts_used < MAX_RATE_LIMIT_RETRIES:
-                # Exponential backoff with jitter. The 2**n curve
-                # plus uniform(0, n+1) jitter spreads parallel
-                # callers' retries across time so the next attempt
-                # batch doesn't arrive at the provider as
-                # synchronously as the failed batch did.
-                backoff = min(
-                    RATE_LIMIT_BACKOFF_CAP_SECONDS,
-                    (2 ** rate_limit_attempts_used)
-                    + random.uniform(0, rate_limit_attempts_used + 1),
-                )
-                rate_limit_attempts_used += 1
-                print(
-                    f"  RateLimit on attempt {attempt + 1} "
-                    f"for {model_string}; sleeping {backoff:.1f}s "
-                    f"(retry {rate_limit_attempts_used}/{MAX_RATE_LIMIT_RETRIES})",
-                    flush=True,
-                )
-                await asyncio.sleep(backoff)
-                continue
-            # Exhausted rate-limit retries. Log and re-raise so the
-            # caller can decide whether to apply a domain-specific
-            # fallback (e.g., the bundle's score=5 default for failed
-            # relevance batches).
-            observability = get_observability_service()
-            observability.log_exception(
-                e,
-                user_id=user_id,
-                metadata={
-                    "context": context,
-                    "model": kwargs.get('model'),
-                    "provider": provider,
-                    "tools": kwargs.get('tools'),
-                    "rate_limit_retries_exhausted": MAX_RATE_LIMIT_RETRIES,
-                }
+            llm_gate.note_reachable(provider)
+            asked = llm_gate.retry_after(e)
+            until = llm_gate.note_429(provider, model, sent_at, asked, who)
+            wait = max(0.0, until - llm_gate.now())
+            rate_limit_attempts_used += 1
+            print(
+                f"  429 (rate limited) on attempt {attempt + 1} for {model_string}; "
+                f"Retry-After {'%gs' % asked if asked is not None else 'not sent'}; "
+                f"calls to it wait {wait:.0f}s "
+                f"(retry {rate_limit_attempts_used}/{MAX_RATE_LIMIT_RETRIES})",
+                flush=True,
             )
-            raise
+            if rate_limit_attempts_used > MAX_RATE_LIMIT_RETRIES:
+                # Exhausted. Log and re-raise so the caller can decide
+                # whether to apply a domain-specific fallback (e.g., the
+                # bundle's score=5 default for failed relevance batches).
+                _rate_limit_give_up(e, "retries spent")
+                raise
+            if rate_limit_waited + wait > llm_gate.RATE_LIMIT_WINDOW:
+                _rate_limit_give_up(e, "wait outlasts the window")
+                raise
+            # The wait itself happens at the top of the loop, shared with
+            # every other call to this model.
+            continue
         except Exception as e:
             # Retryable provider failures -- overload (529) and transient
             # 5xx, including gateway-class 502 -- share one backoff budget
             # and are classified by the module-level predicates above, so
             # a flapping endpoint cannot exceed MAX_OVERLOADED_RETRIES in
             # total however its errors are spelled.
+            if llm_gate.is_connect_failure(e):
+                # Refused or unresolvable: litellm calls it a 500 or an
+                # APIConnectionError, but no request reached the provider.
+                last_exception = e
+                await _connect_failed(e)
+                continue
+            if isinstance(getattr(e, "status_code", None), int):
+                llm_gate.note_reachable(provider)
             _err_str = str(e).lower()
             _is_overloaded = _is_overloaded_error(_err_str)
             # Class first, text second: the class is litellm's and stable,
@@ -1171,6 +1258,13 @@ async def _completion_with_retries(req: _LLMRequest, make_attempt, context: str)
                 }
             )
             raise
+        else:
+            if held is not None:
+                held.append(slot)
+            else:
+                slot.release()
+            llm_gate.note_ok(provider, model, who)
+            return result
     # Every branch above returns, continues or raises; a budget that ran out
     # on a continue lands here.
     raise last_exception
@@ -1525,31 +1619,37 @@ async def stream_llm(
             first = None
         return stream, first
 
-    stream, first = await _completion_with_retries(req, _open, context="stream_llm")
-    if first is None:
-        return
-    chunks = [first]
+    held: List[Any] = []
+    stream, first = await _completion_with_retries(req, _open, context="stream_llm", held=held)
+    # The model's place in flight is held until the stream ends, however it ends.
     try:
-        yield first
-        async for chunk in stream:
-            chunks.append(chunk)
-            yield chunk
-    except Exception as e:
-        get_observability_service().log_exception(
-            e,
-            user_id=req.user_id,
-            metadata={
-                "context": "stream_llm",
-                "model": req.model_string,
-                "provider": req.provider,
-                "chunks_received": len(chunks),
-            },
-        )
-        raise
-    rebuilt = _rebuild_stream(chunks, req)
-    if rebuilt is not None:
-        _warn_if_incomplete(rebuilt, req)
-    _charge_usage(req, rebuilt)
+        if first is None:
+            return
+        chunks = [first]
+        try:
+            yield first
+            async for chunk in stream:
+                chunks.append(chunk)
+                yield chunk
+        except Exception as e:
+            get_observability_service().log_exception(
+                e,
+                user_id=req.user_id,
+                metadata={
+                    "context": "stream_llm",
+                    "model": req.model_string,
+                    "provider": req.provider,
+                    "chunks_received": len(chunks),
+                },
+            )
+            raise
+        rebuilt = _rebuild_stream(chunks, req)
+        if rebuilt is not None:
+            _warn_if_incomplete(rebuilt, req)
+        _charge_usage(req, rebuilt)
+    finally:
+        for slot in held:
+            slot.release()
 
 
 async def _stream_and_rebuild(req: _LLMRequest) -> Any:

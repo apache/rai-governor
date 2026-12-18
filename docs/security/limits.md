@@ -59,7 +59,12 @@ A well-formed value isn't enough when it names something:
 | Apache and nginx proxy | 3,600 s, for long agent runs and SSE | Vhost, `nginx.conf` |
 | gunicorn worker | 1,800 s without a heartbeat | `GUNICORN_TIMEOUT` |
 | LLM call | 600 s; connect 10 s; stream idle 300 s | `LLM_TIMEOUT_SECONDS`, `LLM_CONNECT_TIMEOUT_SECONDS`, `LLM_STREAM_IDLE_TIMEOUT_SECONDS` |
-| LLM retries | Each kind has its own budget: timeouts 2, rate limits 5, overloaded 5, auth re-mint 1, unrouted model 4. Backoff is capped at 60 s | `LLM_*_RETRIES`, `LLM_RATE_LIMIT_BACKOFF_CAP` |
+| LLM retries | Each kind has its own budget: timeouts 2, rate limits 5, overloaded 5, auth re-mint 1, unrouted model 4, connection 1. Backoff for overload and 5xx is capped at 60 s. Governor's are the only retries: litellm's client is set to none (`max_retries=0`) | `LLM_*_RETRIES`, `LLM_RATE_LIMIT_BACKOFF_CAP` |
+| LLM 429 | One 429 makes every call to that model wait: `Retry-After`, and never less than 15, 30, 60 … 300 s. A call gives up after waiting 600 s in all. A 429 to a user's own key holds back only that key | `LLM_RATE_LIMIT_FIRST_WAIT_SECONDS`, `LLM_RATE_LIMIT_MAX_WAIT_SECONDS`, `LLM_RATE_LIMIT_WINDOW_SECONDS` |
+| LLM calls in flight | At most 4 to one llmao model at once across the workers, or what llmao's catalog publishes; the rest queue in Governor | `LLM_MAX_IN_FLIGHT` (`llmao/*=4,llmao/gemma4-26b=5`; 0 is no cap) |
+| LLM breakers | 3 connection failures in a row to a provider ("cannot reach …"), or 3 timeouts in a row from a model ("… is not answering"), and its calls fail at once for 120 s. An answer closes it | `LLM_CIRCUIT_FAILURES`, `LLM_CIRCUIT_COOLDOWN_SECONDS` |
+| LLM report | A run's log warns when it gets 20 429s from a provider in 5 minutes, and ends with a line counting its 429s, `Retry-After` values, timeouts, connection failures and queueing per provider | `LLM_429_WARN_COUNT` |
+| llmao model list | Asked every 300 s; while asks fail, every 600, 1,200 … 3,600 s, with one warning; not asked while llmao's breaker is open | `LLMAO_MODELS_REFRESH_SECONDS`, `LLMAO_MODELS_REFRESH_MAX_SECONDS` |
 | LLM connections | litellm sends over aiohttp: at most 1,000 connections per worker process, 500 to one host. A call that finds the pool full waits for a connection inside its own timeout, then fails as a timeout and takes the timeout retries. Pipelines' own concurrency settings keep real use far below the limit | `AIOHTTP_CONNECTOR_LIMIT`, `AIOHTTP_CONNECTOR_LIMIT_PER_HOST` |
 | `/specs/fetch` | 5 s | No |
 | CouchDB | 300 s, connecting and each wait for data (python-couchdb has one socket timeout for both). Long because CouchDB answers a view or indexed query only once its index is built, which takes minutes on this data after a design doc changes | `COUCHDB_TIMEOUT_SECONDS` |
@@ -69,7 +74,7 @@ A well-formed value isn't enough when it names something:
 
 | Operation | What protects availability |
 |---|---|
-| Agent runs (LLM calls, data store, memory) | Only authors run agent code. Starting runs is rate limited. Spend allowance. LLM timeouts and retry budgets. `RUN_MAX_CONCURRENT` and `RUN_MAX_PER_USER` queue runs (below). A streamed run gets its own thread: at most `AGENT_MAX_THREADS` (20) per worker, and past that a run fails at once |
+| Agent runs (LLM calls, data store, memory) | Only authors run agent code. Starting runs is rate limited. Spend allowance. LLM timeouts and retry budgets; per-model 429 backoff, calls-in-flight caps and breakers (`services/llm_gate.py`), which keep Governor inside a provider's limits: llmao blocks a host that ignores 2,500 429s. `RUN_MAX_CONCURRENT` and `RUN_MAX_PER_USER` queue runs (below). A streamed run gets its own thread: at most `AGENT_MAX_THREADS` (20) per worker, and past that a run fails at once |
 | Long requests holding a worker | 4 gunicorn workers (`WEB_CONCURRENCY`) of async uvicorn. Blocking database calls run on worker threads |
 | Pipeline import | Author only; the file count and size limits above; a rate limit |
 | Uploads | Apache's 64 MB body limit |

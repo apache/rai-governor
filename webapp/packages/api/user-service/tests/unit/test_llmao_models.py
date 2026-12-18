@@ -20,8 +20,10 @@ def env(monkeypatch):
     monkeypatch.setenv("LLMAO_API_KEY", "k")
     monkeypatch.delenv("LLMAO_CATALOG_URL", raising=False)
     llmao._last_rows.clear()
+    llmao._failed.update(models=0, catalog=0)
     yield
     llmao._last_rows.clear()
+    llmao._failed.update(models=0, catalog=0)
 
 
 def _gateway(served, catalog=CATALOG, seen=None):
@@ -129,3 +131,37 @@ def test_an_entry_keeps_the_served_window_and_margin():
     qwen8 = llmao.entry(ROWS["qwen3-8b"])
     assert (qwen8["served_window"], qwen8["token_margin"]) == (40960, 2048)
     assert llmao.entry(ROWS["gemma4-26b"], served_window=65536)["served_window"] == 65536
+
+
+def test_an_unreachable_gateway_is_asked_less_often_and_logged_once(caplog):
+    """One unreachable llmao logged "could not list models" 322 times in a run."""
+    provider = {"models": {"gemma4-26b": {"context_window": 1}}}
+    down = httpx.MockTransport(lambda request: (_ for _ in ()).throw(httpx.ConnectTimeout("timed out")))
+    assert llmao.refresh_wait(300) == 300
+    with caplog.at_level("DEBUG", logger="config.llmao"):
+        for _ in range(6):
+            assert not llmao.refresh(provider, transport=down)
+    warned = [r for r in caplog.records if r.levelname == "WARNING" and "could not list models" in r.getMessage()]
+    assert len(warned) == 1
+    assert llmao.refresh_wait(300) == 3600
+    assert provider["models"] == {"gemma4-26b": {"context_window": 1}}
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="config.llmao"):
+        assert llmao.refresh(provider, transport=_gateway({"gemma4-26b": 131072}))
+    assert "answered again after 6 failed asks" in caplog.text
+    assert llmao.refresh_wait(300) == 300
+
+
+def test_no_ask_while_calls_find_llmao_unreachable(monkeypatch):
+    from services import llm_gate
+    seen = []
+    monkeypatch.setattr(llm_gate, "CIRCUIT_FAILURES", 1)
+    llm_gate.note_failure("llmao", None, "no connection within 10s")
+    provider = {"models": {}}
+    assert not llmao.refresh(provider, transport=_gateway({"gemma4-26b": 131072}, seen=seen))
+    assert seen == [] and llmao.refresh_wait(300) == 600
+
+
+def test_a_published_admission_limit_caps_calls_in_flight():
+    assert llmao.entry({**ROWS["gemma4-26b"], "concurrency": 5})["max_in_flight"] == 5
+    assert "max_in_flight" not in llmao.entry(ROWS["gemma4-26b"])

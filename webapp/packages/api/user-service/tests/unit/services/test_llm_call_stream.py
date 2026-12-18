@@ -172,6 +172,9 @@ async def test_an_empty_stream_is_retried_like_a_dropped_connection(env, monkeyp
 
 @pytest.mark.asyncio
 async def test_the_call_timeout_bounds_the_whole_stream(env, monkeypatch):
+    # The model's breaker (llm_gate) would otherwise open on the third timeout.
+    from services import llm_gate
+    monkeypatch.setattr(llm_gate, "CIRCUIT_FAILURES", 99)
     calls = {"n": 0}
 
     async def fake(**kwargs):

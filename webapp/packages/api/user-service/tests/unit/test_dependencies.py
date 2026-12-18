@@ -534,3 +534,36 @@ async def test_a_failed_chat_is_recorded_and_never_raises(monkeypatch):
     doc = store.get("tickets", "t-2")
     assert doc["status"] == "failed" and "model unavailable" in doc["error"]
     assert [c[0][0] for c in logger.calls].count("background_task_failure") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_run_ends_with_what_its_providers_did(monkeypatch):
+    """The run log closes with the run's 429s, timeouts and queueing per
+    provider (services/llm_gate), once, from the top-level agent only."""
+    from services import llm_gate
+    from services.agent_trace import Trace
+
+    async def fake_call_llm(**kwargs):
+        llm_gate.note_429("llmao", "gemma4-26b", llm_gate.now(), 12.0)
+        return "ok", None
+
+    monkeypatch.setattr(dependencies_module, "call_llm", fake_call_llm)
+    code = """
+async def run(input_dict, tools):
+    await call_llm(provider="llmao", model="gemma4-26b", messages=[], parameters={})
+    return {"outputText": "done"}
+"""
+
+    def summaries(trace):
+        return [e["message"] for e in trace.events
+                if e.get("type") == "log" and e["message"].startswith("LLM calls this run")]
+
+    trace = Trace()
+    await _execute_agent_code(code, {}, {}, [], Mock(), user_id="u", trace=trace)
+    assert summaries(trace) == ["LLM calls this run: llmao: 1 rate limited (Retry-After on 1, 12s)"]
+
+    # Called from inside another agent: the outer one reports.
+    nested = Trace()
+    nested.agent_start(agent_name="outer")
+    await _execute_agent_code(code, {}, {}, [], Mock(), user_id="u", trace=nested)
+    assert summaries(nested) == []

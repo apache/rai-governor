@@ -189,6 +189,12 @@ def entry(row: Dict[str, Any], served_window: Optional[int] = None) -> Dict[str,
         "token_margin": _margin(window),
         "parameters": _params(ceiling, default, levels),
     }
+    # Long requests the model admits at once (the Models page's "5 long
+    # requests at once"), when the catalog says: services/llm_gate keeps
+    # Governor's calls in flight to it within that.
+    admits = row.get("max_in_flight", row.get("concurrency"))
+    if isinstance(admits, int) and not isinstance(admits, bool) and admits > 0:
+        cfg["max_in_flight"] = admits
     if thinks:
         cfg["requires_nonzero_temperature_with_thinking"] = True
     if levels:
@@ -207,6 +213,37 @@ def _urls():
 _last_rows: Dict[str, Dict[str, Any]] = {}
 _lock = threading.Lock()
 
+# Asks of /v1/models in a row that failed, and of /models.json. While they
+# fail, refresh_wait() spaces the asks out and only the first failure of a
+# run of them is a warning: one unreachable llmao logged "could not list
+# models" 322 times in one ASVS run.
+_failed = {"models": 0, "catalog": 0}
+REFRESH_MAX_WAIT = float(os.getenv("LLMAO_MODELS_REFRESH_MAX_SECONDS", "3600"))
+
+
+def refresh_wait(every: float) -> float:
+    """Seconds until the next ask: ``every``, doubling while asks fail."""
+    with _lock:
+        n = _failed["models"]
+    return every if n == 0 else min(REFRESH_MAX_WAIT, every * (2 ** n))
+
+
+def _ask_failed(which: str, msg: str, *args) -> None:
+    with _lock:
+        _failed[which] += 1
+        n = _failed[which]
+    if n == 1:
+        logger.warning(msg + "; asking less often until it answers", *args)
+    else:
+        logger.debug(msg + " (%d in a row)", *args, n)
+
+
+def _ask_answered(which: str, what: str) -> None:
+    with _lock:
+        n, _failed[which] = _failed[which], 0
+    if n:
+        logger.warning("llmao: %s answered again after %d failed asks", what, n)
+
 
 def fetch(transport: Optional[httpx.BaseTransport] = None) -> Optional[Dict[str, Dict[str, Any]]]:
     """The llmao models this deployment's key can reach, as Governor entries.
@@ -224,8 +261,9 @@ def fetch(transport: Optional[httpx.BaseTransport] = None) -> Optional[Dict[str,
             r.raise_for_status()
             served = {m["id"]: m.get("max_input_tokens") for m in r.json().get("data") or [] if m.get("id")}
         except Exception as e:
-            logger.warning("llmao: could not list models at %s/models: %s", base, e)
+            _ask_failed("models", "llmao: could not list models at %s/models: %s", base, e)
             return None
+        _ask_answered("models", f"{base}/models")
         try:
             c = client.get(catalog_url)
             c.raise_for_status()
@@ -233,11 +271,12 @@ def fetch(transport: Optional[httpx.BaseTransport] = None) -> Optional[Dict[str,
             with _lock:
                 _last_rows.clear()
                 _last_rows.update(rows)
+            _ask_answered("catalog", catalog_url)
         except Exception as e:
             with _lock:
                 rows = dict(_last_rows)
-            logger.warning("llmao: could not read the catalog at %s (%s); %s", catalog_url, e,
-                           "using the last one read" if rows else "models get safe defaults")
+            _ask_failed("catalog", "llmao: could not read the catalog at %s (%s); %s", catalog_url, e,
+                        "using the last one read" if rows else "models get safe defaults")
     missing = sorted(set(served) - set(rows))
     if missing and rows:
         logger.warning("llmao: not in the catalog, given safe defaults: %s", ", ".join(missing))
@@ -248,6 +287,15 @@ def refresh(provider: Dict[str, Any], transport: Optional[httpx.BaseTransport] =
     """Replace provider["models"] with what llmao says now. False, and the
     models kept as they were, when llmao couldn't be asked. One assignment,
     so a reader never sees a half-built dict."""
+    try:
+        from services import llm_gate
+        if llm_gate.is_open("llmao"):
+            # Calls already found llmao unreachable; asking again only adds
+            # another timeout. Counts as a failed ask.
+            _ask_failed("models", "llmao: not asking for models while calls to it fail at once")
+            return False
+    except Exception:
+        pass
     try:
         got = fetch(transport)
     except Exception as e:  # never let a refresh take the app down
