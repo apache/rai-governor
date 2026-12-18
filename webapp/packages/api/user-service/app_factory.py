@@ -205,7 +205,7 @@ async def lifespan(app: FastAPI):
         while True:
             try:
                 # Longer while llmao doesn't answer (config/llmao refresh_wait).
-                await asyncio.sleep(refresh_wait(every))
+                await asyncio.sleep(refresh_wait(every, bool(PROVIDER_CONFIG["llmao"].get("models"))))
                 await asyncio.to_thread(refresh, PROVIDER_CONFIG["llmao"])
             except asyncio.CancelledError:
                 raise

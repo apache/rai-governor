@@ -218,14 +218,18 @@ _lock = threading.Lock()
 # run of them is a warning: one unreachable llmao logged "could not list
 # models" 322 times in one ASVS run.
 _failed = {"models": 0, "catalog": 0}
-REFRESH_MAX_WAIT = float(os.getenv("LLMAO_MODELS_REFRESH_MAX_SECONDS", "3600"))
+REFRESH_MAX_WAIT = float(os.getenv("LLMAO_MODELS_REFRESH_MAX_SECONDS", "900"))
 
 
-def refresh_wait(every: float) -> float:
-    """Seconds until the next ask: ``every``, doubling while asks fail."""
+def refresh_wait(every: float, have_models: bool = True) -> float:
+    """Seconds until the next ask: ``every``, doubling while asks fail, but
+    never longer than ``every`` while Governor has no llmao models at all
+    (started while llmao was down): until it asks again, none can be used."""
     with _lock:
         n = _failed["models"]
-    return every if n == 0 else min(REFRESH_MAX_WAIT, every * (2 ** n))
+    if n == 0 or not have_models:
+        return every
+    return min(REFRESH_MAX_WAIT, every * (2 ** n))
 
 
 def _ask_failed(which: str, msg: str, *args) -> None:

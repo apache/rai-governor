@@ -143,7 +143,9 @@ def test_an_unreachable_gateway_is_asked_less_often_and_logged_once(caplog):
             assert not llmao.refresh(provider, transport=down)
     warned = [r for r in caplog.records if r.levelname == "WARNING" and "could not list models" in r.getMessage()]
     assert len(warned) == 1
-    assert llmao.refresh_wait(300) == 3600
+    assert llmao.refresh_wait(300) == 900
+    # Started while llmao was down: nothing to use until it is asked again.
+    assert llmao.refresh_wait(300, have_models=False) == 300
     assert provider["models"] == {"gemma4-26b": {"context_window": 1}}
     caplog.clear()
     with caplog.at_level("WARNING", logger="config.llmao"):
