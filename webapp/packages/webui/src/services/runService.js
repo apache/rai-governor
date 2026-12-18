@@ -88,3 +88,49 @@ export async function forceCompleteRun(runId, { force = false } = {}) {
 }
 
 export default { startRun, listRuns, getRun, stopRun, forceCompleteRun };
+/** POST /runs/{runId}/discuss — ask a model about a finished run.
+ *
+ * `messages` is the whole conversation, ending with the person's question.
+ * Calls `onEvent` with each frame: {type: 'context', cut, keptTokens,
+ * resultTokens}, {type: 'delta', text}, then {type: 'done'} or
+ * {type: 'error', message}. Throws, with the server's detail and
+ * `status`, when it refuses before answering (404, 409, 413, 402 ...).
+ */
+export async function discussRun(runId, { provider, model, messages }, { onEvent, signal } = {}) {
+  const resp = await fetch(`${BASE}/runs/${encodeURIComponent(runId)}/discuss`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify({ provider, model, messages }),
+    signal,
+  });
+  if (!resp.ok) {
+    let detail = resp.statusText;
+    try {
+      detail = (await resp.json()).detail || detail;
+    } catch { /* not JSON */ }
+    const err = new Error(typeof detail === 'string' ? detail : `Request failed (${resp.status})`);
+    err.status = resp.status;
+    throw err;
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const emit = (raw) => {
+    const data = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trimStart()).join('\n');
+    if (!data) return;
+    try {
+      onEvent?.(JSON.parse(data));
+    } catch { /* a malformed frame is skipped */ }
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let at;
+    while ((at = buffer.indexOf('\n\n')) !== -1) {
+      emit(buffer.slice(0, at));
+      buffer = buffer.slice(at + 2);
+    }
+  }
+  if (buffer.trim()) emit(buffer);
+}

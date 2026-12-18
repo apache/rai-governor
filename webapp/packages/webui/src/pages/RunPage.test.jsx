@@ -79,4 +79,18 @@ describe('RunPage', () => {
     expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
     vi.useRealTimers();
   });
+
+  it('offers to discuss a finished run, not a running one', async () => {
+    workloadService.getRun.mockResolvedValue(RUN);
+    const { unmount } = renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>,
+      { route: `/run/${RUN.runId}` });
+    expect(await screen.findByRole('link', { name: 'Discuss this run' })).toHaveAttribute('href', `/run/${RUN.runId}/discuss`);
+    unmount();
+    fakeStream.ends = false;
+    workloadService.getRun.mockResolvedValue({ ...RUN, status: 'running' });
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}` });
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Discuss this run' })).toBeNull();
+    fakeStream.ends = true;
+  });
 });

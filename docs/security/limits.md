@@ -46,6 +46,7 @@ A well-formed value isn't enough when it names something:
 | Agent runs going at once, per person | Unlimited; past the limit a run queues | `RUN_MAX_PER_USER` (0 = unlimited) |
 | Memory recall | 5 entries, 6,000 characters | `MEMORY_RECALL_MAX_ENTRIES`, `MEMORY_RECALL_MAX_CHARS` |
 | Memory search hits | 1,000 | No |
+| Discuss this run | The conversation up to 400,000 characters; the run's result cut to fit the model's input budget beside it, and the person told | No |
 | Session lifetime | 24 hours | `session_ttl_hours` in `auth.yaml` |
 | Session idle timeout | 8 hours, to within the membership refresh interval | `session_idle_hours` in `auth.yaml` (0 = off) |
 | Membership refresh | Every 15 minutes | `workspace_refresh_minutes` in `auth.yaml` |
@@ -103,6 +104,7 @@ The app limits sign-in, client log events and the routes that start work or writ
 | Memory writes, reviews and triage decisions | 60/minute | User | `RATE_LIMIT_MEMORY_WRITE` |
 | Data-store writes and deletes | 120/minute | User | `RATE_LIMIT_DATA_STORE_WRITE` |
 | Pipeline import | 60/hour | User | `RATE_LIMIT_PIPELINE_IMPORT` |
+| Questions about a run (Discuss this run) | 120/hour | User | `RATE_LIMIT_RUN_DISCUSS` |
 
 - Limits are written `<count>/<second|minute|hour|day>`. An invalid value logs a warning and the default applies. `RATE_LIMIT_ENABLED=false` turns them all off.
 - Counts are fixed windows. A request over a limit gets 429 with `Retry-After` (seconds until the window ends), and the first refusal per window is logged as `rate_limited`.

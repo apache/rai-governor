@@ -219,6 +219,10 @@ export default function RunPage() {
                 {!failed && !LIVE_STATUSES.includes(run.status) && run.workloadId && run.project && (
                   <Button size="small" variant="outlined" onClick={runAgain} sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8' }}>Run again</Button>
                 )}
+                {!LIVE_STATUSES.includes(run.status) && (
+                  <Button size="small" variant="outlined" component={RouterLink} to={`/run/${encodeURIComponent(runId)}/discuss`}
+                    sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8' }}>Discuss this run</Button>
+                )}
               </Box>
             </Box>
             {stopMsg && <Alert severity="info" sx={{ mb: 2 }}>{stopMsg}</Alert>}

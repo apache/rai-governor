@@ -15,6 +15,7 @@ import MemoryPage from '../pages/MemoryPage';
 import MemoryEntryPage from '../pages/MemoryEntryPage';
 import WorkloadsPage from '../pages/WorkloadsPage';
 import RunPage from '../pages/RunPage';
+import RunDiscussPage from '../pages/RunDiscussPage';
 import WorkloadCatalogPage from '../pages/WorkloadCatalogPage';
 import WorkloadEditorPage from '../pages/WorkloadEditorPage';
 import RunsScreen from '../pages/AgentCreationFlow/RunsScreen';
@@ -87,6 +88,11 @@ export const defaultRoutes = [
   {
     path: '/run/:runId',
     element: <RunPage />,
+  },
+  {
+    // Ask a model about a finished run's result. Anyone who can see the run.
+    path: '/run/:runId/discuss',
+    element: <RunDiscussPage />,
   },
   {
     // Site admins: what's published to projects. Not under /workloads,

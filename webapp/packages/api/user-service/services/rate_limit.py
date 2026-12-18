@@ -81,6 +81,8 @@ LIMITS = {
     "memory_write": _env_limit("memory_write", "60/minute"),
     "data_store_write": _env_limit("data_store_write", "120/minute"),
     "pipeline_import": _env_limit("pipeline_import", "60/hour"),
+    # Questions about a run (Discuss this run): each is a model call.
+    "run_discuss": _env_limit("run_discuss", "120/hour"),
 }
 
 # How many proxies append to X-Forwarded-For in front of the API: Apache,

@@ -1339,6 +1339,89 @@ def get_run(run_id: str, user: dict = Depends(get_current_user)):
     return record.to_full()
 
 
+class DiscussMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class DiscussRequest(BaseModel):
+    provider: str
+    model: str
+    messages: List[DiscussMessage]
+
+
+@router.post("/runs/{run_id}/discuss",
+             dependencies=[per_user("run_discuss", get_current_user)])
+async def discuss_run(run_id: str, body: DiscussRequest, user: dict = Depends(get_current_user)):
+    """Ask a model about a finished run's result (services/run_discussion).
+
+    For anyone who can see the run, on their own allowance. The browser
+    sends the conversation; the result comes from the run record. Streams
+    server-sent events: one ``context`` (how much of the result the model
+    reads), ``delta``s of the answer, then ``done`` or ``error``. Nothing is
+    stored."""
+    from services import run_discussion as rd
+    from services.llm_service import stream_llm
+    from services.run_registry import get_run_registry, LIVE_STATUSES
+    from dependencies import input_budget
+    from services.database_service import get_database_service as _get_db_service
+    from services.user_service import get_user_service as _get_user_service
+
+    record = await asyncio.to_thread(get_run_registry().get, run_id)
+    if record is None or not can_see_run(user, record.user_id, record.project):
+        raise HTTPException(status_code=404, detail="Run not found")
+    if record.status in LIVE_STATUSES:
+        raise HTTPException(status_code=409, detail="The run hasn't finished.")
+    conversation = [m.model_dump() for m in body.messages]
+    rd.check_conversation(conversation)
+    uid = user.get("uid")
+    available = await asyncio.to_thread(get_available_providers, uid, user)
+    cfg = rd.check_model(body.provider, body.model, available)
+    max_tokens = rd.default_max_tokens(cfg)
+    from config.provider_config import PROVIDER_CONFIG as _PROVIDERS
+    prefix = _PROVIDERS.get(body.provider, {}).get("litellm_provider_prefix", body.provider)
+    messages, info = await asyncio.to_thread(
+        rd.build_messages, record, conversation, f"{prefix}/{body.model}", input_budget(cfg, max_tokens))
+    basic_info = {
+        "email": user.get("email"),
+        "name": user.get("name") or user.get("displayName"),
+        "is_site_admin": bool(user.get("is_site_admin")),
+        "viewing_as_user": bool(user.get("viewing_as_user")),
+    }
+    user_service = _get_user_service(_get_db_service(settings))
+    # Before the stream starts, so a spent allowance is a plain 402/403.
+    await asyncio.to_thread(user_service.require_allowance, uid, basic_info=basic_info)
+    get_observability_service().log(
+        "run_discussion", f"Question about run {run_id} to {body.provider}/{body.model}",
+        level="INFO", user_id=uid,
+        metadata={"run_id": run_id, "project": record.project, "turns": len(conversation), **info})
+
+    def frame(data: Dict[str, Any]) -> str:
+        return f"data: {json.dumps(data)}\n\n"
+
+    async def events():
+        yield frame({"type": "context", **info})
+        try:
+            async for chunk in stream_llm(
+                body.provider, body.model, messages,
+                {"max_tokens": max_tokens} if max_tokens else {},
+                user_service=user_service, user_id=uid, user_basic_info=basic_info,
+            ):
+                try:
+                    text = chunk.choices[0].delta.content
+                except (AttributeError, IndexError):
+                    text = None
+                if text:
+                    yield frame({"type": "delta", "text": text})
+        except Exception as e:  # the answer so far has gone out; say why it stopped
+            yield frame({"type": "error", "message": str(e) or type(e).__name__})
+            return
+        yield frame({"type": "done"})
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.get("/runs/{run_id}/stream")
 async def stream_run(run_id: str, user: dict = Depends(get_current_user)):
     """Subscribe to a run's trace events via SSE. Replay-then-live.
