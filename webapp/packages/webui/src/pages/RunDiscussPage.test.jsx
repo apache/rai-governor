@@ -1,6 +1,6 @@
 // Discuss this run: ask a model about a finished run's result.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { renderWithRouter } from '../test/testUtils';
 import RunDiscussPage from './RunDiscussPage';
@@ -39,9 +39,16 @@ function answers(...replies) {
   });
 }
 
+// The answer streams in after the click: wait inside act until it has.
 async function ask(text) {
   fireEvent.change(screen.getByRole('textbox', { name: /Ask/ }), { target: { value: text } });
-  fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+  const calls = discussRun.mock.calls.length;
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(discussRun).toHaveBeenCalledTimes(calls + 1);   // called on the click itself
+    await discussRun.mock.results[calls].value.catch(() => {});
+    await new Promise((resolve) => { setTimeout(resolve, 0); });   // and the page's last updates
+  });
 }
 
 describe('RunDiscussPage', () => {
