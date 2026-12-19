@@ -32,11 +32,12 @@ updates:
       - dependency-name: fastmcp
         versions:
           - ">=4"
-      # litellm 1.106.0 imports mcp.types.CacheableResult, which no released
-      # mcp provides.
+      # litellm 1.109.0 to 1.114.0 hold releases affected by the 18 Dec 2026
+      # proxy advisories, and 1.114 changes how a truncated stream ends.
+      # See requirements.txt; move past 1.108 by hand.
       - dependency-name: litellm
         versions:
-          - ">=1.106"
+          - ">=1.109"
 
   - package-ecosystem: docker
     directory: /webapp/infra/docker

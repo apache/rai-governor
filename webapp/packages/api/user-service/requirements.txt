@@ -7,25 +7,25 @@ fastapi[all]>=0.139
 uvicorn[standard]
 boto3  # S3-compatible object storage (SeaweedFS locally)
 python-dotenv
-# Ceiling, not a pin. litellm 1.106.0 added
-# 'from mcp.types import CacheableResult' to
-# litellm/proxy/_experimental/mcp_server/catalog.py, which
-# _responses_try_dispatch_mcp_gateway loads on every litellm.aresponses
-# call. No released mcp defines that symbol (checked 1.16.0 - 2.3.0), so
-# aresponses raises APIConnectionError and the Responses API path is dead.
-# 1.105.0 and earlier are clean. Lift this when litellm fixes the import.
-# Re-verified 2026-11-02 against mcp 1.30.0: still missing, still raises.
+# Security floor. litellm's 18 Dec 2026 proxy advisories (GHSA-6g5v-v6mm-qqfv,
+# -pr9m-xfj5-j534, -w3rf-r5cc-8jcg, -9wxp-g93x-vmcv, -p8hg-wgxh-3m7x) are fixed
+# in 1.108.33. They are in the proxy server, which Governor doesn't run (it
+# uses litellm as a client library), but the code ships in the package.
 #
-# The floor is a security floor, not a compatibility one. GHSA advisories
-# affecting litellm are patched in 1.95.0 and 1.100.4; with no lockfile in
-# this tree, a resolver is free to pick the lowest permitted version, so the
-# floor is what actually keeps a vulnerable release out of an install.
-litellm>=1.100.4,<1.106
+# Ceiling. 1.109.0 to 1.114.0 hold releases still affected by those
+# advisories, and 1.114 raises on a stream that ends without a finish_reason
+# where 1.108 returns what came. Move past it on purpose, not by a resolver.
+#
+# The old ceiling (<1.106: 1.106.0's catalog.py imports mcp.types.
+# CacheableResult, which no released mcp defines, and aresponses loaded it)
+# no longer applies: aresponses works on 1.108.33 with mcp 1.30.0, checked
+# against a local server on 2026-12-19.
+litellm>=1.108.33,<1.109
 # Security floor. The eMudhra intermediate CAs were compromised in October
 # 2026 and certifi dropped them in 2026.10.19. httpx verifies against
 # certifi's own copy of the Mozilla roots, so the host trust store does not
-# govern it. litellm 1.106 requires this itself and nothing else here does,
-# so capping litellm above would otherwise remove the floor.
+# govern it. litellm requires certifi itself and nothing else here does, so
+# capping litellm would otherwise remove this floor.
 certifi>=2026.10.19
 # Security floor. Advisories against fastmcp are patched in 2.13.0, 2.14.0,
 # 2.14.2 and 3.2.0, the last being an SSRF and path traversal in the OpenAPI
