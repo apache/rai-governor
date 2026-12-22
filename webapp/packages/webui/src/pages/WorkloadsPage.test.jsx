@@ -7,6 +7,7 @@ import WorkloadsPage from './WorkloadsPage';
 import RunPage from './RunPage';
 import workloadService from '../services/workloadService';
 import memoryService from '../services/memoryService';
+import { SpaceContext } from '../contexts/SpaceContextValue';
 
 vi.mock('../services/workloadService', () => ({
   default: {
@@ -136,5 +137,25 @@ describe('RunPage', () => {
     expect(await screen.findByRole('heading', { name: 'ASVS audit' })).toBeInTheDocument();
     const commit = await screen.findByLabelText('Commit');
     expect(commit).toHaveValue('9445a24');
+  });
+
+  it('opens the project the space switcher shows, not just the first', async () => {
+    workloadService.projects.mockResolvedValue({ projects: [{ project: 'tooling', role: 'admin' }, { project: 'whimsy', role: 'member' }] });
+    workloadService.list.mockResolvedValue({ project: 'whimsy', canManage: false, workloads: [], available: [] });
+    workloadService.runs.mockResolvedValue({ runs: [] });
+    const follow = vi.fn();
+    renderWithRouter(
+      <SpaceContext.Provider value={{ space: 'whimsy', projects: [], domains: [], follow }}>
+        <Routes>
+          <Route path="/projects" element={<WorkloadsPage />} />
+          <Route path="/projects/:project/workloads" element={<WorkloadsPage />} />
+        </Routes>
+      </SpaceContext.Provider>,
+      { route: '/projects' },
+    );
+    expect(await screen.findByRole('heading', { name: 'Workloads · whimsy' })).toBeInTheDocument();
+    expect(follow).toHaveBeenCalledWith('whimsy');
+    // The project is picked in the top bar, not on the page.
+    expect(screen.queryByRole('combobox', { name: 'Project' })).toBeNull();
   });
 });

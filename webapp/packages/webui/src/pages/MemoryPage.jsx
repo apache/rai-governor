@@ -6,6 +6,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Chip, CircularProgress, Link, MenuItem, Paper, Tab, Tabs, TextField, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import {
+  SHARED, isProject, sharedDomains, spaceOfDomain, useFollowSpace, useSpace,
+} from '../contexts/SpaceContextValue';
 import memoryService from '../services/memoryService';
 import BrowseTab from '../components/memory/BrowseTab';
 import AskTab from '../components/memory/AskTab';
@@ -73,10 +76,20 @@ export default function MemoryPage() {
 
   useEffect(() => { loadDomains(); }, [loadDomains]);
 
+  const { space } = useSpace();
   const domains = info?.domains || [];
-  const domain = routeDomain || domains[0]?.domain;
+  // No domain in the URL: the one of the space the top bar shows.
+  const spaceDomain = isProject(space) ? domains.find((d) => d.domain === space)
+    : space === SHARED ? sharedDomains(domains)[0] : null;
+  const domain = routeDomain || spaceDomain?.domain || domains[0]?.domain;
   const all = domain === ALL_DOMAINS && domains.length > 1;
   const current = all ? { domain, kind: 'all', canReview: false } : domains.find((d) => d.domain === domain);
+  // A project's domain is its space; the rest are the shared space, where a
+  // person may read several and picks one here.
+  const inSpace = all ? SHARED : spaceOfDomain(domain, domains);
+  useFollowSpace(inSpace);
+  const shared = sharedDomains(domains);
+  const picker = inSpace === SHARED && (shared.length > 1 || domains.length > 1);
 
   const setTab = (next) => {
     const p = new URLSearchParams(params);
@@ -97,12 +110,14 @@ export default function MemoryPage() {
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1200, mx: 'auto' }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 2, flexWrap: 'wrap', mb: 2 }}>
         <Box>
-          <Typography variant="h5" sx={{ fontWeight: 600 }}>Memory</Typography>
+          <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
+            {tab === 'triage' ? 'Findings' : 'Knowledge'}{current && !all && inSpace !== SHARED ? ` · ${domain}` : ''}
+          </Typography>
           <Typography variant="body2" color="text.secondary">
             What agents and people have recorded, with where it came from and how far it has been checked.
           </Typography>
         </Box>
-        {domains.length > 0 && (
+        {picker && (
           <TextField
             // A domain the URL names but the list doesn't has no option: show none.
             select size="small" label="Domain" value={current ? domain : ''}
@@ -112,7 +127,7 @@ export default function MemoryPage() {
             {domains.length > 1 && (
               <MenuItem value={ALL_DOMAINS}>All my domains · {domains.reduce((n, d) => n + (d.entries || 0), 0)} entries</MenuItem>
             )}
-            {domains.map((d) => (
+            {shared.map((d) => (
               <MenuItem key={d.domain} value={d.domain}>
                 {d.domain}{d.kind === 'project' ? ' (project)' : ''} · {d.entries} entries
               </MenuItem>

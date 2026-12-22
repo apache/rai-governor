@@ -11,6 +11,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import AuthExpiryModal from './components/AuthExpiryModal';
 import observabilityService from './services/observabilityService';
 import Layout from './components/Layout';
+import SpaceProvider from './contexts/SpaceContext';
 import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
 import { loadRoutesConfig } from './config/routesConfig';
@@ -86,9 +87,12 @@ function App() {
       {/* globally listens for auth:session-expired event */}
       <AuthExpiryModal />
       <RouteChangeTracker />
-      <Routes>
-        {routes.map((route, index) => renderRoute(route, 'route', index))}
-      </Routes>
+      {/* Above the routes: the space shown survives moving between pages. */}
+      <SpaceProvider>
+        <Routes>
+          {routes.map((route, index) => renderRoute(route, 'route', index))}
+        </Routes>
+      </SpaceProvider>
 
     </Router>
     </ErrorBoundary>

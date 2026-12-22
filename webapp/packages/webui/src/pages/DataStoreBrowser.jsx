@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -40,6 +40,7 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import DescriptionIcon from '@mui/icons-material/Description';
+import { ME, useFollowSpace } from '../contexts/SpaceContextValue';
 import dataStoreService from '../services/dataStoreService';
 
 const formatBytes = (n) => {
@@ -300,6 +301,9 @@ const DataStoreBrowser = () => {
   const { namespace: namespaceRaw } = useParams();
   const namespace = decodeURIComponent(namespaceRaw || '');
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const project = params.get('project') || null;
+  useFollowSpace(project || ME);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -316,8 +320,8 @@ const DataStoreBrowser = () => {
       setLoading(true);
       setError(null);
       const [statsResp, recordsResp] = await Promise.all([
-        dataStoreService.getNamespaceStats(namespace),
-        dataStoreService.listRecords(namespace),
+        dataStoreService.getNamespaceStats(namespace, project),
+        dataStoreService.listRecords(namespace, project),
       ]);
       setStats(statsResp);
       setRecords(recordsResp || []);
@@ -326,7 +330,7 @@ const DataStoreBrowser = () => {
     } finally {
       setLoading(false);
     }
-  }, [namespace]);
+  }, [namespace, project]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -352,7 +356,7 @@ const DataStoreBrowser = () => {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await dataStoreService.deleteRecord(namespace, deleteTarget.key);
+      await dataStoreService.deleteRecord(namespace, deleteTarget.key, project);
       setDeleteTarget(null);
       if (selected && selected.key === deleteTarget.key) setSelected(null);
       setSnack({ severity: 'success', message: `Deleted ${deleteTarget.key}.` });
@@ -363,19 +367,19 @@ const DataStoreBrowser = () => {
   };
 
   const handleEditSave = async (newValue) => {
-    await dataStoreService.setRecord(namespace, selected.key, newValue);
+    await dataStoreService.setRecord(namespace, selected.key, newValue, undefined, project);
     setEditOpen(false);
     setSnack({ severity: 'success', message: 'Saved.' });
     await load();
     // re-select with the fresh record
-    const fresh = await dataStoreService.getRecord(namespace, selected.key);
+    const fresh = await dataStoreService.getRecord(namespace, selected.key, project);
     setSelected(fresh);
   };
 
   return (
     <Box sx={{ p: 3, maxWidth: 1400, margin: '0 auto' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
-        <IconButton size="small" onClick={() => navigate('/data-stores')} sx={{ mr: 1 }}>
+        <IconButton size="small" onClick={() => navigate(project ? `/data-stores?project=${encodeURIComponent(project)}` : '/data-stores')} sx={{ mr: 1 }}>
           <ArrowBackIcon sx={{ fontSize: 20 }} />
         </IconButton>
         <Box sx={{ flexGrow: 1 }}>

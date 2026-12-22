@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -25,10 +25,10 @@ import {
 } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import StorageIcon from '@mui/icons-material/Storage';
 import dataStoreService from '../services/dataStoreService';
+import { ME, useFollowSpace } from '../contexts/SpaceContextValue';
 
 // Human-readable byte formatting. Matches the "1.2 MB" / "340 KB" style in
 // the mockup.
@@ -58,6 +58,11 @@ const relativeTime = (iso) => {
 
 const DataStoresPage = () => {
   const navigate = useNavigate();
+  // A project's data store (its PMC and site admins), or with none, yours.
+  const [params] = useSearchParams();
+  const project = params.get('project') || null;
+  useFollowSpace(project || ME);
+  const inProject = project ? `?project=${encodeURIComponent(project)}` : '';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [data, setData] = useState({ namespaces: [], totalRecordCount: 0, totalSizeBytes: 0 });
@@ -68,14 +73,14 @@ const DataStoresPage = () => {
     try {
       setLoading(true);
       setError(null);
-      const resp = await dataStoreService.listNamespaces();
+      const resp = await dataStoreService.listNamespaces(project);
       setData(resp || { namespaces: [], totalRecordCount: 0, totalSizeBytes: 0 });
     } catch (err) {
       setError(err.message || 'Failed to load data stores.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [project]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -83,7 +88,7 @@ const DataStoresPage = () => {
     if (!clearTarget) return;
     setClearBusy(true);
     try {
-      await dataStoreService.clearNamespace(clearTarget);
+      await dataStoreService.clearNamespace(clearTarget, project);
       setClearTarget(null);
       await load();
     } catch (err) {
@@ -98,11 +103,8 @@ const DataStoresPage = () => {
   return (
     <Box sx={{ p: 3, maxWidth: 1400, margin: '0 auto' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
-        <IconButton size="small" onClick={() => navigate('/')} sx={{ mr: 1 }}>
-          <ArrowBackIcon sx={{ fontSize: 20 }} />
-        </IconButton>
-        <Typography variant="h5" sx={{ fontWeight: 600, flexGrow: 1 }}>
-          Data Stores
+        <Typography variant="h5" component="h1" sx={{ fontWeight: 600, flexGrow: 1 }}>
+          Data · {project || 'mine'}
         </Typography>
         <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
           Refresh
@@ -161,7 +163,7 @@ const DataStoresPage = () => {
                     key={ns.namespace}
                     hover
                     sx={{ cursor: 'pointer' }}
-                    onClick={() => navigate(`/data-stores/${encodeURIComponent(ns.namespace)}`)}
+                    onClick={() => navigate(`/data-stores/${encodeURIComponent(ns.namespace)}${inProject}`)}
                   >
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 500, fontFamily: 'monospace' }}>
@@ -206,7 +208,7 @@ const DataStoresPage = () => {
                       <Tooltip title="Browse" arrow>
                         <IconButton
                           size="small"
-                          onClick={() => navigate(`/data-stores/${encodeURIComponent(ns.namespace)}`)}
+                          onClick={() => navigate(`/data-stores/${encodeURIComponent(ns.namespace)}${inProject}`)}
                         >
                           <VisibilityIcon sx={{ fontSize: 18 }} />
                         </IconButton>

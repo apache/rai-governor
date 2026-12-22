@@ -75,7 +75,9 @@ describe('MemoryPage', () => {
     memoryService.history.mockResolvedValue({ id: 'mem-whimsy-a1', domain: 'whimsy', versions: [], reviews: [] });
     page('/memories/whimsy?tab=review');
     expect(await screen.findByText("Only the project's PMC reviews entries in its domain.")).toBeInTheDocument();
-    expect(screen.getByRole('combobox')).toHaveTextContent('whimsy (project)');
+    // A project's domain is its space: the top bar picks it, not a dropdown here.
+    expect(screen.getByRole('heading', { name: 'Knowledge · whimsy' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 
   it('names the domains there are when the URL names another', async () => {

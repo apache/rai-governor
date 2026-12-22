@@ -1,34 +1,21 @@
 // webapp/packages/webui/src/components/Layout.jsx
-import React, { useContext, useEffect, useState } from 'react';
+import React from 'react';
 import PropTypes from 'prop-types';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   AppBar,
   Toolbar,
   Typography,
   Box,
   CssBaseline,
-  Button,
 } from '@mui/material';
 import ProfileMenu from './ProfileMenu';
 import GovernorIcon from './GovernorIcon';
-import FloatingChat from './FloatingChat';
 import ViewAsBand from './ViewAsBand';
-import memoryService from '../services/memoryService';
-import { AuthContext } from '../contexts/AuthContextValue';
+import TopNav from './nav/TopNav';
 
 const Layout = ({ children }) => {
   const navigate = useNavigate();
-  const location = useLocation();
-  const auth = useContext(AuthContext);
-  // Shown only where the API has memory on (MEMORY_ENABLED).
-  const [memoryOn, setMemoryOn] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    memoryService.isEnabled().then((on) => { if (live) setMemoryOn(on); });
-    return () => { live = false; };
-  }, []);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
@@ -42,7 +29,7 @@ const Layout = ({ children }) => {
         }}
         elevation={0}
       >
-        <Toolbar sx={{ minHeight: '56px !important' }}>
+        <Toolbar sx={{ minHeight: '56px !important', gap: 1 }}>
           <Box 
             sx={{ 
               display: 'flex', 
@@ -67,32 +54,7 @@ const Layout = ({ children }) => {
               Governor
             </Typography>
           </Box>
-          <Button
-            onClick={() => navigate('/projects')}
-            sx={{
-              ml: 3,
-              color: '#fff',
-              textTransform: 'none',
-              bgcolor: location.pathname.startsWith('/projects') || location.pathname.startsWith('/run/') ? '#27272a' : 'transparent',
-              '&:hover': { bgcolor: '#27272a' },
-            }}
-          >
-            Workloads
-          </Button>
-          {memoryOn && (
-            <Button
-              onClick={() => navigate('/memories')}
-              sx={{
-                ml: 1,
-                color: '#fff',
-                textTransform: 'none',
-                bgcolor: location.pathname.startsWith('/memories') ? '#27272a' : 'transparent',
-                '&:hover': { bgcolor: '#27272a' },
-              }}
-            >
-              Memory
-            </Button>
-          )}
+          <TopNav />
           <Box sx={{ flexGrow: 1 }} />
           <ProfileMenu />
         </Toolbar>
@@ -108,8 +70,6 @@ const Layout = ({ children }) => {
         <ViewAsBand />
         {children}
       </Box>
-      {/* Chat is for authors (POST /chat); undefined: an older API. */}
-      {auth?.user?.canAuthor !== false && <FloatingChat />}
     </Box>
   );
 };

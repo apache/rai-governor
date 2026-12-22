@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mui/material';
 import useRun from '../hooks/useRun';
+import { ME, useFollowSpace } from '../contexts/SpaceContextValue';
 import workloadService from '../services/workloadService';
 import memoryService from '../services/memoryService';
 import TouchstoneCard from '../components/Touchstone';
@@ -116,6 +117,8 @@ export default function RunPage() {
   const [error, setError] = useState(null);
   const [stopMsg, setStopMsg] = useState(null);
   const { events, status, final, reconnect } = useRun(runId);
+  // The run's project is the space it belongs to; a run for no project, yours.
+  useFollowSpace(run ? run.project || ME : null);
 
   // A different run: clear the page and load it.
   useEffect(() => {

@@ -10,16 +10,17 @@
 // button, empty-state, and table styling follow the conventions
 // established in DataStoresPage / SavedAgentsPage / DemoAppsPage.
 
-import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useContext, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Paper, Table, TableBody, TableCell, TableContainer,
-  TableHead, TableRow, Chip, CircularProgress, IconButton, Stack, Tooltip,
+  TableHead, TableRow, Chip, CircularProgress, Stack, Tooltip,
   Button, Alert,
 } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import PendingActionsIcon from '@mui/icons-material/PendingActions';
+import { AuthContext } from '../contexts/AuthContextValue';
+import { ME, useFollowSpace } from '../contexts/SpaceContextValue';
 import { listRuns } from '../services/runService';
 import { parseServerDate, formatTimeAgo } from '../utils/serverTime';
 import { queuedText } from '../components/workloads/runFormat';
@@ -66,6 +67,13 @@ function durationOf(run) {
 
 const RunsPage = () => {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  // A project's runs (all of them for its PMC, your own for a committer),
+  // or with no project, the runs you started.
+  const project = params.get('project') || null;
+  useFollowSpace(project || ME);
+  const auth = useContext(AuthContext);
+  const uid = auth?.user?.uid;
   const [runs, setRuns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -74,8 +82,10 @@ const RunsPage = () => {
 
   usePollRuns(async (isStale) => {
     try {
-      const data = await listRuns();
-      const list = (data && data.runs) || [];
+      const data = await listRuns(null, { project });
+      const all = (data && data.runs) || [];
+      // GET /runs also lists your projects' runs; "me" is what you started.
+      const list = project || !uid ? all : all.filter((r) => !r.userId || r.userId === uid);
       if (isStale()) return null;
       setRuns(list);
       setError(null);
@@ -89,7 +99,7 @@ const RunsPage = () => {
     } finally {
       if (!isStale()) setLoading(false);
     }
-  }, [refreshNonce]);
+  }, [refreshNonce, project, uid]);
 
   const filtered = useMemo(() => {
     if (filter === 'all') return runs;
@@ -111,11 +121,8 @@ const RunsPage = () => {
   return (
     <Box sx={{ p: 3, maxWidth: 1400, margin: '0 auto' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
-        <IconButton size="small" onClick={() => navigate('/')} sx={{ mr: 1 }}>
-          <ArrowBackIcon sx={{ fontSize: 20 }} />
-        </IconButton>
-        <Typography variant="h5" sx={{ fontWeight: 600, flexGrow: 1 }}>
-          All Runs
+        <Typography variant="h5" component="h1" sx={{ fontWeight: 600, flexGrow: 1 }}>
+          Runs · {project || 'mine'}
         </Typography>
         <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
           Refresh
@@ -154,7 +161,7 @@ const RunsPage = () => {
               <PendingActionsIcon sx={{ fontSize: 40, color: 'text.secondary', mb: 1 }} />
               <Typography color="text.secondary" variant="body2">
                 {filter === 'all'
-                  ? 'No runs yet. Kick off an agent to see runs appear here.'
+                  ? (project ? `No runs of ${project}'s that you can see yet.` : 'No runs of yours yet.')
                   : `No ${filter} runs. Try a different filter.`}
               </Typography>
             </Box>
@@ -164,6 +171,7 @@ const RunsPage = () => {
                 <TableRow sx={{ bgcolor: '#fafafa' }}>
                   <TableCell>Status</TableCell>
                   <TableCell>Agent</TableCell>
+                  {project && <TableCell>By</TableCell>}
                   <TableCell>Started</TableCell>
                   <TableCell>Duration</TableCell>
                   <TableCell>Run ID</TableCell>
@@ -172,10 +180,11 @@ const RunsPage = () => {
               <TableBody>
                 {filtered.map((run) => {
                   const cfg = STATUS_CHIP[run.status] || { label: run.status, color: 'default' };
-                  // Deep-link to the per-agent runs page when agentId is
-                  // available. Runs without one (sandbox / pre-field) get
-                  // a row with no click behavior.
-                  const linkTo = run.agentId ? `/agent/${run.agentId}/runs/${run.runId}` : null;
+                  // A workload's run opens its run page; a run from the agent
+                  // pages, the agent's runs screen with its trace. Runs with
+                  // neither get a row with no click behavior.
+                  const linkTo = run.workloadId || run.project ? `/run/${encodeURIComponent(run.runId)}`
+                    : run.agentId ? `/agent/${run.agentId}/runs/${run.runId}` : null;
                   return (
                     <TableRow
                       key={run.runId}
@@ -192,6 +201,13 @@ const RunsPage = () => {
                         </Typography>
                         <TouchstoneChip touchstone={run.touchstone} />
                       </TableCell>
+                      {project && (
+                        <TableCell>
+                          <Typography variant="body2" color="text.secondary">
+                            {run.scheduleId ? 'Schedule' : run.userId}
+                          </Typography>
+                        </TableCell>
+                      )}
                       <TableCell>
                         <Tooltip title={run.startedAt || ''} arrow>
                           <Typography variant="body2" color="text.secondary">

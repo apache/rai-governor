@@ -23,6 +23,7 @@ import {
   Typography,
 } from '@mui/material';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import { isProject, useFollowSpace, useSpace } from '../contexts/SpaceContextValue';
 import workloadService from '../services/workloadService';
 import memoryService from '../services/memoryService';
 import { RunStatus } from '../components/workloads/runBits';
@@ -183,9 +184,9 @@ export default function WorkloadsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [projects, setProjects] = useState(null);
-  const [siteAdmin, setSiteAdmin] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [other, setOther] = useState('');
+  const { space } = useSpace();
+  useFollowSpace(project);
   const [data, setData] = useState(null);
   const [runs, setRuns] = useState([]);
   const [written, setWritten] = useState({});
@@ -194,13 +195,15 @@ export default function WorkloadsPage() {
   useEffect(() => {
     workloadService.projects().then((out) => {
       setProjects(out.projects);
-      setSiteAdmin(Boolean(out.isSiteAdmin));
     }, (e) => setError(e.message));
   }, []);
 
   useEffect(() => {
-    if (!project && projects?.length) navigate(`/projects/${encodeURIComponent(projects[0].project)}/workloads`, { replace: true });
-  }, [project, projects, navigate]);
+    // No project in the URL: the one the space switcher shows, else your first.
+    if (project) return;
+    const to = isProject(space) ? space : projects?.[0]?.project;
+    if (to) navigate(`/projects/${encodeURIComponent(to)}/workloads`, { replace: true });
+  }, [project, projects, space, navigate]);
 
   // Each load is numbered; a slower answer for a project the page has since
   // left is dropped, so one project's workloads and controls never show
@@ -248,47 +251,24 @@ export default function WorkloadsPage() {
   const role = projects?.find((p) => p.project === project)?.role;
   const canManage = Boolean(data?.canManage);
   const available = data?.available || [];
-  const openProject = (name) => navigate(`/projects/${encodeURIComponent(name)}/workloads`);
 
   return (
     <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1360, mx: 'auto' }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 2, flexWrap: 'wrap', mb: 3 }}>
         <Box>
-          <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>Workloads</Typography>
+          <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
+            Workloads{project ? ` · ${project}` : ''}
+          </Typography>
           <Typography variant="body2" color="text.secondary">
             Scans and checks your project runs. Runs, their results and their memories belong to the project.
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1.5, flexWrap: 'wrap' }}>
-          {siteAdmin && (
-            <Link component={RouterLink} to="/workload-catalog" variant="body2" sx={{ color: '#18181b', fontWeight: 500, mb: 1 }}>
-              Workload catalog
-            </Link>
-          )}
           {canManage && available.length > 0 && (
             <Button variant="outlined" onClick={() => setAdding(true)}
               sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8', bgcolor: '#fff', height: 40 }}>
               Add a workload
             </Button>
-          )}
-          {projects?.length > 0 && (
-            <TextField
-              select size="small" label="Project" value={projects.some((p) => p.project === project) ? project : ''}
-              onChange={(e) => openProject(e.target.value)}
-              sx={{ minWidth: 240, bgcolor: '#fff' }}
-            >
-              {projects.map((p) => (
-                <MenuItem key={p.project} value={p.project}>{p.project} · {p.role === 'admin' ? 'PMC' : 'committer'}</MenuItem>
-              ))}
-            </TextField>
-          )}
-          {siteAdmin && (
-            <Box component="form" onSubmit={(e) => { e.preventDefault(); if (other.trim()) openProject(other.trim().toLowerCase()); }}
-              sx={{ display: 'flex', gap: 1 }}>
-              <TextField size="small" label="Any project" value={other} onChange={(e) => setOther(e.target.value)}
-                sx={{ width: 150, bgcolor: '#fff' }} />
-              <Button type="submit" sx={{ textTransform: 'none', color: '#18181b' }}>Open</Button>
-            </Box>
           )}
         </Box>
       </Box>

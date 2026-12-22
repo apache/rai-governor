@@ -42,40 +42,41 @@ class DataStoreService {
     return response.json();
   }
 
-  // Namespace-level operations
+  // Namespace-level operations. `project`, when given, is that project's
+  // data store, for its PMC and site admins (ISSUE-002); otherwise your own.
 
-  async listNamespaces() {
-    return this._request('/data-store/namespaces');
+  async listNamespaces(project) {
+    return this._request(`/data-store/namespaces${inProject(project)}`);
   }
 
-  async getNamespaceStats(namespace) {
-    return this._request(`/data-store/namespaces/${encodeURIComponent(namespace)}`);
+  async getNamespaceStats(namespace, project) {
+    return this._request(`/data-store/namespaces/${encodeURIComponent(namespace)}${inProject(project)}`);
   }
 
-  async clearNamespace(namespace) {
+  async clearNamespace(namespace, project) {
     return this._request(
-      `/data-store/namespaces/${encodeURIComponent(namespace)}`,
+      `/data-store/namespaces/${encodeURIComponent(namespace)}${inProject(project)}`,
       { method: 'DELETE' }
     );
   }
 
   // Record-level operations
 
-  async listRecords(namespace) {
+  async listRecords(namespace, project) {
     return this._request(
-      `/data-store/namespaces/${encodeURIComponent(namespace)}/records`
+      `/data-store/namespaces/${encodeURIComponent(namespace)}/records${inProject(project)}`
     );
   }
 
-  async getRecord(namespace, key) {
+  async getRecord(namespace, key, project) {
     return this._request(
-      `/data-store/namespaces/${encodeURIComponent(namespace)}/records/${encodeURIComponent(key)}`
+      `/data-store/namespaces/${encodeURIComponent(namespace)}/records/${encodeURIComponent(key)}${inProject(project)}`
     );
   }
 
-  async setRecord(namespace, key, value, metadata) {
+  async setRecord(namespace, key, value, metadata, project) {
     return this._request(
-      `/data-store/namespaces/${encodeURIComponent(namespace)}/records/${encodeURIComponent(key)}`,
+      `/data-store/namespaces/${encodeURIComponent(namespace)}/records/${encodeURIComponent(key)}${inProject(project)}`,
       {
         method: 'PUT',
         body: JSON.stringify({ value, metadata }),
@@ -83,12 +84,16 @@ class DataStoreService {
     );
   }
 
-  async deleteRecord(namespace, key) {
+  async deleteRecord(namespace, key, project) {
     return this._request(
-      `/data-store/namespaces/${encodeURIComponent(namespace)}/records/${encodeURIComponent(key)}`,
+      `/data-store/namespaces/${encodeURIComponent(namespace)}/records/${encodeURIComponent(key)}${inProject(project)}`,
       { method: 'DELETE' }
     );
   }
+}
+
+function inProject(project) {
+  return project ? `?project=${encodeURIComponent(project)}` : '';
 }
 
 const dataStoreService = new DataStoreService();

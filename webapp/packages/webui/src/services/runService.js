@@ -31,8 +31,11 @@ export async function startRun(payload) {
  * via ?agent_id=). The per-agent runs screen uses this so its
  * past-runs list shows only that agent's history.
  */
-export async function listRuns(agentId) {
-  const qs = agentId ? `?agent_id=${encodeURIComponent(agentId)}` : '';
+export async function listRuns(agentId, { project } = {}) {
+  const q = [];
+  if (agentId) q.push(`agent_id=${encodeURIComponent(agentId)}`);
+  if (project) q.push(`project=${encodeURIComponent(project)}`);
+  const qs = q.length ? `?${q.join('&')}` : '';
   const resp = await fetch(`${BASE}/runs${qs}`);
   return jsonOrThrow(resp, 'listRuns');
 }

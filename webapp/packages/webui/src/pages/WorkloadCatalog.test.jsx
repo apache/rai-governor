@@ -218,7 +218,6 @@ describe('Adding a workload to a project', () => {
     workloadService.add.mockResolvedValue({});
     pages('/projects/tooling/workloads');
     expect(await screen.findByText(/Nothing on tooling's page yet. One workload is available to add/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Workload catalog' })).toHaveAttribute('href', '/workload-catalog');
     fireEvent.click(screen.getByRole('button', { name: 'Add a workload' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Audits one repository against OWASP ASVS.')).toBeInTheDocument();
@@ -254,7 +253,6 @@ describe('Adding a workload to a project', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Take it off' }));
     await waitFor(() => expect(workloadService.remove).toHaveBeenCalledWith('asvs-audit', 'tooling'));
-    expect(screen.queryByRole('link', { name: 'Workload catalog' })).not.toBeInTheDocument();
   });
 
   it('committers see the modules but no Add, Remove or defaults', async () => {
