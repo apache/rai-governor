@@ -277,11 +277,8 @@ function ConfirmDialog({ confirm, busy, onCancel, onConfirm }) {
 
 function RunRow({ run, onStop, onClear }) {
   const cfg = STATUS_CHIP[run.status] || { label: run.status, color: 'default' };
-  // Deep-link to the per-agent runs page when we have an agentId. Runs
-  // that predate the agent_id field on RunRecord (or sandbox runs from
-  // the create-flow before a save) render the name as plain text rather
-  // than linking to a route that wouldn't resolve.
-  const linkTo = run.agentId ? `/agent/${run.agentId}/runs/${run.runId}` : null;
+  // Every run has a run page.
+  const linkTo = run.runId ? `/run/${encodeURIComponent(run.runId)}` : null;
 
   // ageMs() from serverTime, not new Date(): the API emits NAIVE UTC, and a
   // raw parse reads it as local time -- off by the viewer's UTC offset, which

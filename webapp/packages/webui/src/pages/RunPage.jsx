@@ -3,8 +3,8 @@
 //
 // Lives at /run/<id>: the API owns /runs. Any member of the run's project
 // can open it; the agent page (site admins only) is never the link.
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -12,6 +12,8 @@ import {
   CircularProgress,
   Link,
   Paper,
+  Tab,
+  Tabs,
   Typography,
 } from '@mui/material';
 import useRun from '../hooks/useRun';
@@ -19,6 +21,10 @@ import { ME, useFollowSpace } from '../contexts/SpaceContextValue';
 import workloadService from '../services/workloadService';
 import memoryService from '../services/memoryService';
 import TouchstoneCard from '../components/Touchstone';
+import RunProgressLog from '../components/RunProgressLog';
+import RunDataPanel from '../components/RunDataPanel';
+import RunDiscussion from '../components/runs/RunDiscussion';
+import { AuthContext } from '../contexts/AuthContextValue';
 import { RunStatus } from '../components/workloads/runBits';
 import { LIVE_STATUSES, duration, memoriesPath, runTarget, when } from '../components/workloads/runFormat';
 
@@ -109,9 +115,20 @@ function MemoriesPanel({ runId, finished }) {
   );
 }
 
+// One page for every run: what it is and how it ended (Summary), every step
+// it took (Trace), what it read and wrote in the data store (Data), and once
+// it has finished, a conversation about its result (Discuss).
+const TABS = ['summary', 'trace', 'data', 'discuss'];
+
 export default function RunPage() {
   const { runId } = useParams();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const auth = useContext(AuthContext);
+  const asked = TABS.includes(params.get('tab')) ? params.get('tab') : 'summary';
+  // Discuss stays mounted once left, so moving between tabs keeps the
+  // conversation.
+  const [discussed, setDiscussed] = useState(false);
   const [run, setRun] = useState(null);
   const [workload, setWorkload] = useState(null);
   const [error, setError] = useState(null);
@@ -159,6 +176,15 @@ export default function RunPage() {
   }, [run?.project, run?.workloadId]);
 
   const lines = useMemo(() => events.slice(-600).map(eventLine).filter(Boolean), [events]);
+  const startedAt = run?.startedAt ?? null;
+  const runStatus = run?.status;
+  const traced = useMemo(() => {
+    const ended = ['success', 'error', 'stopped'];
+    let outcome = 'running';
+    if (ended.includes(status)) outcome = status;
+    else if (ended.includes(runStatus)) outcome = runStatus;
+    return [{ started_at: startedAt, duration_ms: null, outcome, events }];
+  }, [events, status, startedAt, runStatus]);
 
   if (error === 'not-found') {
     return <Box sx={{ p: 4, maxWidth: 720, mx: 'auto' }}><Alert severity="info">No such run, or not one you can see.</Alert></Box>;
@@ -167,6 +193,15 @@ export default function RunPage() {
   if (!run) return <Box sx={{ display: 'flex', justifyContent: 'center', p: 6 }}><CircularProgress size={28} /></Box>;
 
   const name = workload?.name || run.agentName;
+  const finished = !LIVE_STATUSES.includes(run.status);
+  const tab = asked === 'discuss' && !finished ? 'summary' : asked;
+  const setTab = (next) => {
+    if (tab === 'discuss') setDiscussed(true);
+    const p = new URLSearchParams(params);
+    if (next === 'summary') p.delete('tab'); else p.set('tab', next);
+    setParams(p, { replace: true });
+  };
+  const opsLog = final?.opsLog || run.opsLog || null;
   const failed = run.status === 'error' || run.status === 'stopped';
   const inputs = Object.entries(run.inputDict || {});
 
@@ -206,46 +241,55 @@ export default function RunPage() {
         </Alert>
       )}
 
+      <Paper variant="outlined" sx={{ p: 3 }}>
+        <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#71717a' }}>run {runId}</Typography>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 2 }}>
+          <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
+            {name}{runTarget(run.inputDict) ? ` of ${runTarget(run.inputDict)}` : ''}
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+            <RunStatus run={run} />
+            {LIVE_STATUSES.includes(run.status) && (
+              <Button size="small" variant="outlined" color="error" onClick={stop} sx={{ textTransform: 'none' }}>Stop</Button>
+            )}
+            {!failed && !LIVE_STATUSES.includes(run.status) && run.workloadId && run.project && (
+              <Button size="small" variant="outlined" onClick={runAgain} sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8' }}>Run again</Button>
+            )}
+            {run.agentId && auth?.user?.canAuthor !== false && (
+              <Button size="small" variant="outlined" component={RouterLink}
+                to={`/agent/${encodeURIComponent(run.agentId)}/runs/${encodeURIComponent(runId)}`}
+                sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8' }}>Open in sandbox</Button>
+            )}
+          </Box>
+        </Box>
+        {stopMsg && <Alert severity="info" sx={{ mb: 2 }}>{stopMsg}</Alert>}
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, pt: 1.5, borderTop: '1px solid #f4f4f5' }}>
+          <Field label="Project">{run.project || '—'}</Field>
+          <Field label="Started by">{run.userId}</Field>
+          <Field label="Started">{when(run.startedAt)}</Field>
+          {run.status !== 'queued' && (
+            <Field label={run.status === 'running' ? 'Running for' : 'Took'}>{duration(run.startedAt, run.completedAt)}</Field>
+          )}
+          {inputs.map(([k, v]) => (
+            <Field key={k} label={k}>
+              <span style={{ fontFamily: typeof v === 'string' && !v.startsWith('(') ? 'monospace' : 'inherit', color: typeof v === 'string' && v.startsWith('(') ? '#71717a' : 'inherit' }}>
+                {typeof v === 'string' ? v : JSON.stringify(v)}
+              </span>
+            </Field>
+          ))}
+        </Box>
+      </Paper>
+
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ borderBottom: '1px solid #e4e4e7' }}>
+        <Tab value="summary" label="Summary" />
+        <Tab value="trace" label="Trace" />
+        <Tab value="data" label={opsLog?.length ? `Data (${opsLog.length})` : 'Data'} />
+        {finished && <Tab value="discuss" label="Discuss" />}
+      </Tabs>
+
+      {tab === 'summary' && (
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2.5, alignItems: 'flex-start' }}>
         <Box sx={{ flex: '999 1 600px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2.5 }}>
-          <Paper variant="outlined" sx={{ p: 3 }}>
-            <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#71717a' }}>run {runId}</Typography>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 2 }}>
-              <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
-                {name}{runTarget(run.inputDict) ? ` of ${runTarget(run.inputDict)}` : ''}
-              </Typography>
-              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                <RunStatus run={run} />
-                {LIVE_STATUSES.includes(run.status) && (
-                  <Button size="small" variant="outlined" color="error" onClick={stop} sx={{ textTransform: 'none' }}>Stop</Button>
-                )}
-                {!failed && !LIVE_STATUSES.includes(run.status) && run.workloadId && run.project && (
-                  <Button size="small" variant="outlined" onClick={runAgain} sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8' }}>Run again</Button>
-                )}
-                {!LIVE_STATUSES.includes(run.status) && (
-                  <Button size="small" variant="outlined" component={RouterLink} to={`/run/${encodeURIComponent(runId)}/discuss`}
-                    sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8' }}>Discuss this run</Button>
-                )}
-              </Box>
-            </Box>
-            {stopMsg && <Alert severity="info" sx={{ mb: 2 }}>{stopMsg}</Alert>}
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.5, pt: 1.5, borderTop: '1px solid #f4f4f5' }}>
-              <Field label="Project">{run.project || '—'}</Field>
-              <Field label="Started by">{run.userId}</Field>
-              <Field label="Started">{when(run.startedAt)}</Field>
-              {run.status !== 'queued' && (
-                <Field label={run.status === 'running' ? 'Running for' : 'Took'}>{duration(run.startedAt, run.completedAt)}</Field>
-              )}
-              {inputs.map(([k, v]) => (
-                <Field key={k} label={k}>
-                  <span style={{ fontFamily: typeof v === 'string' && !v.startsWith('(') ? 'monospace' : 'inherit', color: typeof v === 'string' && v.startsWith('(') ? '#71717a' : 'inherit' }}>
-                    {typeof v === 'string' ? v : JSON.stringify(v)}
-                  </span>
-                </Field>
-              ))}
-            </Box>
-          </Paper>
-
           <Paper variant="outlined" sx={{ p: 3 }} component="section" aria-label="Progress log">
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1, flexWrap: 'wrap', mb: 1 }}>
               <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>Progress log</Typography>
@@ -277,6 +321,27 @@ export default function RunPage() {
           <MemoriesPanel runId={runId} finished={run.status} />
         </Box>
       </Box>
+      )}
+      {tab === 'trace' && (
+        <Box component="section" aria-label="Trace">
+          <Typography variant="body2" color="text.secondary">
+            Every step the run took: each agent it called, its model calls and tool calls, and what it printed.
+          </Typography>
+          <RunProgressLog runs={traced} />
+        </Box>
+      )}
+      {tab === 'data' && (
+        <Box component="section" aria-label="Data operations">
+          {opsLog?.length ? <RunDataPanel opsLog={opsLog} /> : (
+            <Typography variant="body2" color="text.secondary">This run didn't read or write the data store.</Typography>
+          )}
+        </Box>
+      )}
+      {finished && (discussed || tab === 'discuss') && (
+        <Box component="section" aria-label="Discuss" hidden={tab !== 'discuss'}>
+          <RunDiscussion runId={runId} title={`${name}${runTarget(run.inputDict) ? ` of ${runTarget(run.inputDict)}` : ''}`} />
+        </Box>
+      )}
     </Box>
   );
 }

@@ -2,7 +2,7 @@
 // running or not, and in hidden tabs too.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, act } from '@testing-library/react';
+import { render, act, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import RunningJobsModule from './RunningJobsModule';
 import { listRuns } from '../services/runService';
@@ -54,5 +54,13 @@ describe('RunningJobsModule polling', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await advance(120000);
     expect(listRuns).toHaveBeenCalledTimes(1);
+  });
+
+  it('links each run to its run page, sandbox runs too', async () => {
+    listRuns.mockResolvedValue({ runs: [{ ...run('running'), agentId: 'a1' }, { ...run('success'), runId: 'r-2' }] });
+    render(<MemoryRouter><RunningJobsModule /></MemoryRouter>);
+    await advance(0);
+    expect(screen.getAllByRole('link', { name: 'scan' }).map((a) => a.getAttribute('href')))
+      .toEqual(['/run/r-running', '/run/r-2']);
   });
 });

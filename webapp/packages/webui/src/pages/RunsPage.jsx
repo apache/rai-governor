@@ -180,17 +180,14 @@ const RunsPage = () => {
               <TableBody>
                 {filtered.map((run) => {
                   const cfg = STATUS_CHIP[run.status] || { label: run.status, color: 'default' };
-                  // A workload's run opens its run page; a run from the agent
-                  // pages, the agent's runs screen with its trace. Runs with
-                  // neither get a row with no click behavior.
-                  const linkTo = run.workloadId || run.project ? `/run/${encodeURIComponent(run.runId)}`
-                    : run.agentId ? `/agent/${run.agentId}/runs/${run.runId}` : null;
+                  // Every run opens its run page.
+                  const linkTo = `/run/${encodeURIComponent(run.runId)}`;
                   return (
                     <TableRow
                       key={run.runId}
                       hover
-                      sx={linkTo ? { cursor: 'pointer' } : undefined}
-                      onClick={linkTo ? () => navigate(linkTo) : undefined}
+                      sx={{ cursor: 'pointer' }}
+                      onClick={() => navigate(linkTo)}
                     >
                       <TableCell>
                         <Chip size="small" label={run.status === 'queued' ? queuedText(run) : cfg.label} color={cfg.color} />

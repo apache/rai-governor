@@ -1,27 +1,23 @@
-// Discuss this run: ask a model about a finished run's result.
+// The Discuss tab of a finished run's page: ask a model about the run's result.
 //
 // For anyone who can see the run, on their own allowance. The server reads
-// the result from the run itself and adds it to every question; this page
-// sends only the conversation, which lives here and nowhere else: leaving
-// the page ends it. Read-only: the model has no tools.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink, useParams } from 'react-router-dom';
+// the result from the run itself and adds it to every question; this sends
+// only the conversation, which lives here and nowhere else: leaving the page
+// ends it. Read-only: the model has no tools.
+import React, { useEffect, useRef, useState } from 'react';
+import PropTypes from 'prop-types';
 import {
   Alert,
   Box,
   Button,
-  CircularProgress,
-  Link,
   MenuItem,
   Paper,
   TextField,
   Typography,
 } from '@mui/material';
-import workloadService from '../services/workloadService';
-import chatService from '../services/chatService';
-import { discussRun } from '../services/runService';
-import { LIVE_STATUSES, runTarget } from '../components/workloads/runFormat';
-import { discussModels } from '../components/workloads/discussModels';
+import chatService from '../../services/chatService';
+import { discussRun } from '../../services/runService';
+import { discussModels } from '../workloads/discussModels';
 
 const PICK = 'governor.runDiscussModel';
 
@@ -49,10 +45,7 @@ function Turn({ role, text, pending }) {
   );
 }
 
-export default function RunDiscussPage() {
-  const { runId } = useParams();
-  const [run, setRun] = useState(null);
-  const [loadError, setLoadError] = useState(null);
+export default function RunDiscussion({ runId, title }) {
   const [choices, setChoices] = useState([]);
   const [pick, setPick] = useState('');
   const [turns, setTurns] = useState([]);
@@ -64,10 +57,6 @@ export default function RunDiscussPage() {
 
   useEffect(() => {
     let live = true;
-    workloadService.getRun(runId).then(
-      (r) => { if (live) setRun(r); },
-      (e) => { if (live) setLoadError(e.status === 404 ? 'not-found' : e.message); },
-    );
     chatService.getProviders().then((p) => {
       if (!live) return;
       const got = discussModels(p);
@@ -118,36 +107,10 @@ export default function RunDiscussPage() {
     }
   };
 
-  const title = useMemo(() => {
-    if (!run) return '';
-    const target = runTarget(run.inputDict);
-    return `${run.agentName}${target ? ` of ${target}` : ''}`;
-  }, [run]);
-
-  if (loadError === 'not-found') {
-    return <Box sx={{ p: 4, maxWidth: 720, mx: 'auto' }}><Alert severity="info">No such run, or not one you can see.</Alert></Box>;
-  }
-  if (loadError) return <Box sx={{ p: 4 }}><Alert severity="error">{loadError}</Alert></Box>;
-  if (!run) return <Box sx={{ display: 'flex', justifyContent: 'center', p: 6 }}><CircularProgress size={28} /></Box>;
-
-  const runPath = `/run/${encodeURIComponent(runId)}`;
-  if (LIVE_STATUSES.includes(run.status)) {
-    return (
-      <Box sx={{ p: 4, maxWidth: 720, mx: 'auto' }}>
-        <Alert severity="info">This run hasn't finished. <Link component={RouterLink} to={runPath}>Back to the run</Link></Alert>
-      </Box>
-    );
-  }
-
   return (
-    <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 900, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <Box component="nav" aria-label="Breadcrumb" sx={{ fontSize: 13, color: '#71717a', display: 'flex', gap: 1 }}>
-        <Link component={RouterLink} to={runPath} sx={{ color: '#52525b' }}>{title}</Link>
-        <span aria-hidden>/</span><span>Discuss</span>
-      </Box>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 900 }}>
       <Box>
-        <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>Discuss this run</Typography>
-        <Typography variant="body2" sx={{ color: '#52525b', mt: 0.5 }}>
+        <Typography variant="body2" sx={{ color: '#52525b' }}>
           Ask about the result of {title}. The model reads what the run returned, and has no tools: it
           explains and discusses, and changes nothing. This conversation isn't saved; it ends when you leave
           the page. Its cost comes from your allowance.
@@ -196,3 +159,8 @@ export default function RunDiscussPage() {
     </Box>
   );
 }
+
+RunDiscussion.propTypes = {
+  runId: PropTypes.string.isRequired,
+  title: PropTypes.string.isRequired,
+};

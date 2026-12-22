@@ -4,15 +4,18 @@
 // blank and showed again.
 import React, { useEffect, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { renderWithRouter } from '../test/testUtils';
 import RunPage from './RunPage';
+import RunDiscussRedirect from './RunDiscussRedirect';
+import { AuthContext } from '../contexts/AuthContextValue';
 import workloadService from '../services/workloadService';
 
 vi.mock('../services/workloadService', () => ({
   default: { getRun: vi.fn(), list: vi.fn(() => Promise.resolve({ workloads: [] })), stopRun: vi.fn() },
 }));
+vi.mock('../services/chatService', () => ({ default: { getProviders: vi.fn(() => Promise.resolve({})) } }));
 vi.mock('../services/memoryService', () => ({
   default: { isEnabled: vi.fn(() => Promise.resolve(false)), forRun: vi.fn() },
 }));
@@ -80,17 +83,38 @@ describe('RunPage', () => {
     vi.useRealTimers();
   });
 
-  it('offers to discuss a finished run, not a running one', async () => {
-    workloadService.getRun.mockResolvedValue(RUN);
-    const { unmount } = renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>,
-      { route: `/run/${RUN.runId}` });
-    expect(await screen.findByRole('link', { name: 'Discuss this run' })).toHaveAttribute('href', `/run/${RUN.runId}/discuss`);
-    unmount();
+  it('shows every run on one page: summary, trace, data, and discuss once it has finished', async () => {
+    workloadService.getRun.mockResolvedValue({ ...RUN, agentId: 'a1', opsLog: [{ op: 'set', namespace: 'files:x', key: 'k' }] });
+    renderWithRouter(
+      <AuthContext.Provider value={{ user: { canAuthor: true } }}>
+        <Routes>
+          <Route path="/run/:runId" element={<RunPage />} />
+          <Route path="/run/:runId/discuss" element={<RunDiscussRedirect />} />
+        </Routes>
+      </AuthContext.Provider>,
+      { route: `/run/${RUN.runId}/discuss` });
+    // An old /discuss link opens the Discuss tab.
+    expect(await screen.findByRole('tab', { name: 'Discuss', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Discuss' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open in sandbox' })).toHaveAttribute('href', `/agent/a1/runs/${RUN.runId}`);
+    fireEvent.click(screen.getByRole('tab', { name: 'Trace' }));
+    expect(screen.getByRole('region', { name: 'Trace' })).toBeInTheDocument();
+    // The conversation is kept, out of sight, while another tab shows.
+    expect(screen.getByRole('textbox', { name: /Ask about the result/, hidden: true })).not.toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Data (1)' }));
+    expect(screen.getByRole('region', { name: 'Data operations' })).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Summary' })); });
+    expect(screen.getByRole('region', { name: 'Progress log' })).toBeInTheDocument();
+  });
+
+  it('offers Discuss only once the run has finished', async () => {
     fakeStream.ends = false;
-    workloadService.getRun.mockResolvedValue({ ...RUN, status: 'running' });
-    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}` });
-    expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Discuss this run' })).toBeNull();
+    workloadService.getRun.mockResolvedValue({ ...RUN, status: 'running', completedAt: null });
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}?tab=discuss` });
+    expect(await screen.findByRole('tab', { name: 'Summary', selected: true })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Discuss' })).toBeNull();
+    // No sandbox link for a run that wasn't started from an agent page.
+    expect(screen.queryByRole('link', { name: 'Open in sandbox' })).toBeNull();
     fakeStream.ends = true;
   });
 });

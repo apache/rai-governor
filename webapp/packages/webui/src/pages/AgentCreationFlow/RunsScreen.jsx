@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
 import { useAgentFlow } from './AgentCreationFlowContextValue';
 import agentService from '../../services/agentService';
 import runService from '../../services/runService';
@@ -1027,6 +1027,11 @@ const RunsScreen = () => {
         <Typography variant="h5" component="h2">
           {runId ? 'Viewing run' : 'Run'}
         </Typography>
+        {runId && (
+          <Button component={RouterLink} to={`/run/${encodeURIComponent(runId)}`} size="small" sx={{ ml: 'auto' }}>
+            Open run page
+          </Button>
+        )}
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
         {runId

@@ -15,7 +15,7 @@ import MemoryPage from '../pages/MemoryPage';
 import MemoryEntryPage from '../pages/MemoryEntryPage';
 import WorkloadsPage from '../pages/WorkloadsPage';
 import RunPage from '../pages/RunPage';
-import RunDiscussPage from '../pages/RunDiscussPage';
+import RunDiscussRedirect from '../pages/RunDiscussRedirect';
 import WorkloadCatalogPage from '../pages/WorkloadCatalogPage';
 import WorkloadEditorPage from '../pages/WorkloadEditorPage';
 import RunsScreen from '../pages/AgentCreationFlow/RunsScreen';
@@ -90,9 +90,9 @@ export const defaultRoutes = [
     element: <RunPage />,
   },
   {
-    // Ask a model about a finished run's result. Anyone who can see the run.
+    // Discuss is now a tab of the run page; old links land on it.
     path: '/run/:runId/discuss',
-    element: <RunDiscussPage />,
+    element: <RunDiscussRedirect />,
   },
   {
     // Site admins: what's published to projects. Not under /workloads,

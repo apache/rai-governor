@@ -63,7 +63,8 @@ describe('RunsPage', () => {
     // Bob's scheduled run of a project you're on is the project's, not yours.
     expect(screen.queryByText('Schedule')).toBeNull();
     expect(screen.getAllByText('asvs')).toHaveLength(1);
+    // A sandbox run opens the run page too.
     fireEvent.click(screen.getByText('my_agent'));
-    expect(screen.getByTestId('where')).toHaveTextContent('/agent/a1/runs/r-3');
+    expect(screen.getByTestId('where')).toHaveTextContent('/run/r-3');
   });
 });
