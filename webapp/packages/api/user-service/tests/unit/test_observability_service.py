@@ -377,3 +377,49 @@ def test_client_log_route_works_as_a_plain_def(monkeypatch):
     app.dependency_overrides[get_current_user] = lambda: {"uid": "asf:akm"}
     r = TestClient(app).post("/log/client", json={"eventType": "route-change", "message": "hi"})
     assert r.status_code < 300, r.text
+
+
+def _middleware_app(monkeypatch):
+    mock_logger = Mock()
+    monkeypatch.setattr(
+        "services.observability_service.get_observability_service",
+        lambda: mock_logger,
+    )
+    app = FastAPI()
+    app.add_middleware(ObservabilityMiddleware)
+
+    @app.get("/runs/{run_id}")
+    async def run(run_id: str):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    return TestClient(app), mock_logger
+
+
+def test_a_probe_for_a_route_that_does_not_exist_is_logged_quietly_and_short(monkeypatch):
+    """Scanners send exploit payloads kilobytes long in the path and headers
+    (a Vite dev-server probe on gov.apache.org logged ~40 KB a request)."""
+    client, logger = _middleware_app(monkeypatch)
+    payload = "/admin/@id/__vite-browser-external:" + "x" * 5000
+    r = client.get(payload, headers={"x-v0-s1": "A" * 3000, "Authorization": "Bearer s"})
+    assert r.status_code == 404
+    for call in logger.log.call_args_list:
+        kw = call.kwargs
+        assert kw["level"] == "DEBUG"
+        assert len(kw["metadata"]["path"]) < 300 and "more chars" in kw["metadata"]["path"]
+        assert len(kw["metadata"]["headers"]["x-v0-s1"]) < 300
+        assert "authorization" not in {k.lower() for k in kw["metadata"]["headers"]}
+        assert len(kw["message"]) < 350
+
+
+def test_a_404_from_a_real_route_is_still_a_warning(monkeypatch):
+    client, logger = _middleware_app(monkeypatch)
+    assert client.get("/runs/nope").status_code == 404
+    assert {c.kwargs["level"] for c in logger.log.call_args_list} == {"WARN"}
+
+
+def test_only_so_many_headers_are_logged(monkeypatch):
+    client, logger = _middleware_app(monkeypatch)
+    client.get("/nowhere", headers={f"x-h{i}": "v" for i in range(60)})
+    headers = logger.log.call_args_list[0].kwargs["metadata"]["headers"]
+    assert len(headers) == 31 and "more headers" in headers["..."]

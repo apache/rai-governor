@@ -381,8 +381,8 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
 
         request_data = {
             "method": request.method,
-            "path": request.url.path,
-            "headers": {k: v for k, v in request.headers.items() if k.lower() not in ['authorization', 'cookie', 'x-api-key']},
+            "path": _clip(request.url.path),
+            "headers": _logged_headers(request.headers),
             "client_host": request.client.host if request.client else "unknown",
         }
 
@@ -427,7 +427,12 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
             # provider decides whether to actually emit based on its
             # threshold; the level here just classifies the event.
             sc = response.status_code
-            if sc < 300:
+            if sc in (404, 405) and request.scope.get("endpoint") is None:
+                # No route matched: scanners probing for other software
+                # (a Vite dev server, .env files, admin panels). Kept,
+                # but out of the way of what the site is doing.
+                req_level = "DEBUG"
+            elif sc < 300:
                 req_level = "DEBUG"
             elif sc < 400:
                 req_level = "INFO"
@@ -438,7 +443,7 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
 
             observability_service.log(
                 event_type="api_request_start",
-                message=f"API request started: {request.method} {request.url.path}",
+                message=f"API request started: {request.method} {request_data['path']}",
                 metadata=request_data,
                 user_id=user_id,
                 level=req_level,
@@ -464,7 +469,7 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
 
             observability_service.log(
                 event_type="api_request_start",
-                message=f"API request started: {request.method} {request.url.path}",
+                message=f"API request started: {request.method} {request_data['path']}",
                 metadata=request_data,
                 user_id=user_id,
             )
@@ -487,6 +492,32 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
                 status_code=500,
                 content={"detail": "An internal server error occurred."}
             )
+
+
+# A request's log record keeps this much of each path and header value, and
+# this many headers. Scanners send exploit payloads kilobytes long in both,
+# and each request is logged twice.
+_LOG_FIELD_MAX = 256
+_LOG_HEADERS_MAX = 30
+_UNLOGGED_HEADERS = frozenset({"authorization", "cookie", "x-api-key"})
+
+
+def _clip(value: str, limit: int = _LOG_FIELD_MAX) -> str:
+    if len(value) <= limit:
+        return value
+    return f"{value[:limit]}... ({len(value) - limit} more chars)"
+
+
+def _logged_headers(headers) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for k, v in headers.items():
+        if k.lower() in _UNLOGGED_HEADERS:
+            continue
+        if len(out) >= _LOG_HEADERS_MAX:
+            out["..."] = f"{len(headers) - _LOG_HEADERS_MAX} more headers"
+            break
+        out[k] = _clip(v)
+    return out
 
 
 def get_sanitized_request_data(request: Optional[Request]) -> Dict[str, Any]:
