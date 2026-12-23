@@ -305,6 +305,10 @@ def create_app() -> FastAPI:
     install_environ_proxy()
 
     app = FastAPI(lifespan=lifespan)
+    # Innermost, so a refused request is still logged with its user.
+    from services.origin_check import OriginCheckMiddleware
+    from services.session_service import SessionService
+    app.add_middleware(OriginCheckMiddleware, cookie_name=SessionService.cookie_name())
     app.add_middleware(ObservabilityMiddleware)
     _configure_cors(app)
 
