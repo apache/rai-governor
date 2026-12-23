@@ -1,9 +1,22 @@
 // Turning a deployed agent's input schema into a workload's inputs, and back.
 // Shared by the publish form and its tests.
 
-const SECRET_RE = /token|secret|password|passwd|key|pat\b|credential|auth/i;
+const SECRET_RE = /token|secret|password|passwd|pwd|passphrase|key|pat\b|credential|auth/i;
 
 export const isSecretName = (name) => SECRET_RE.test(name);
+
+// A fixed row whose value is a secret: named like one, or marked. A number,
+// list or object isn't (maxTokens: 5).
+export const isSecretRow = (r) => !r.json && (Boolean(r.secret) || isSecretName(r.name));
+
+// "Saved 23 Dec 2026 by akm": what is shown in place of a saved secret.
+export function savedText(saved) {
+  const at = saved?.at ? new Date(saved.at) : null;
+  const when = at && !Number.isNaN(at.getTime())
+    ? ` ${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : '';
+  const by = saved?.by ? ` by ${saved.by.replace(/^asf:/, '')}` : '';
+  return `Saved${when}${by}`;
+}
 
 export function humanize(name) {
   const words = String(name || '').replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
@@ -46,6 +59,11 @@ export function rowsFor(schemaKeys, workload) {
     rows.push({ ...guessRow(k), role: 'fixed', json, value: json ? JSON.stringify(v) : v });
     seen.add(k);
   }
+  // Saved secrets: the API says that each is saved, never its value.
+  for (const s of workload?.savedSecrets || []) {
+    rows.push({ ...guessRow(s.name), role: 'fixed', secret: true, saved: s, replacing: false, value: '' });
+    seen.add(s.name);
+  }
   for (const k of schemaKeys) {
     if (!seen.has(k)) rows.push(workload ? { ...guessRow(k), role: 'unused' } : guessRow(k));
   }
@@ -85,7 +103,11 @@ export function bodyFrom(form) {
     if (r.kind === 'text' && r.pattern) i.pattern = r.pattern;
     return i;
   });
-  const fixedInputs = Object.fromEntries(form.rows.filter((r) => r.role === 'fixed').map((r) => {
+  const fixed = form.rows.filter((r) => r.role === 'fixed');
+  const kept = (r) => Boolean(r.saved) && !r.replacing;
+  const blank = fixed.find((r) => r.saved && r.replacing && !r.value);
+  if (blank) throw new Error(`${blank.name}: enter the new value, or keep the saved one`);
+  const fixedInputs = Object.fromEntries(fixed.filter((r) => !kept(r)).map((r) => {
     if (!r.json) return [r.name, r.value];
     try {
       return [r.name, JSON.parse(r.value)];
@@ -107,6 +129,8 @@ export function bodyFrom(form) {
     addTo,
     inputs,
     fixedInputs,
+    secretInputs: fixed.filter((r) => r.secret && !r.json && !kept(r)).map((r) => r.name),
+    keepSecrets: fixed.filter(kept).map((r) => r.name),
     repositories: parseRepositories(form.reposText),
     produces: form.produces.trim() || null,
     memoryNote: (form.memoryNote || '').trim() || null,

@@ -92,7 +92,7 @@ export default function WorkloadCatalogPage() {
                   <TableCell>{(w.projects || []).includes('*') ? 'Every project' : (w.projects || []).join(', ')}</TableCell>
                   <TableCell sx={{ color: '#52525b' }}>{(w.addedTo || []).length ? w.addedTo.join(', ') : 'None yet'}</TableCell>
                   <TableCell sx={{ color: '#52525b' }}>
-                    {(w.inputs || []).length} by members · {Object.keys(w.fixedInputs || {}).length} fixed
+                    {(w.inputs || []).length} by members · {Object.keys(w.fixedInputs || {}).length + (w.savedSecrets || []).length} fixed
                   </TableCell>
                   <TableCell sx={{ color: '#52525b', whiteSpace: 'nowrap' }}>
                     {w.publishedBy}{w.publishedAt ? `, ${new Date(w.publishedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}

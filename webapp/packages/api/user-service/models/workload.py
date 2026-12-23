@@ -3,7 +3,9 @@
 Committers launch it for a project they belong to, from the Workloads page,
 setting only the inputs listed in ``inputs``. ``fixed_inputs`` (tokens,
 model profiles, the output repository) are the admin's: they are added to
-every run and never sent to anyone but site admins.
+every run and never sent to anyone but site admins. Those that are secrets
+aren't sent to site admins either, once saved: they can be replaced, not
+read (services.workload_service.is_secret).
 """
 
 from __future__ import annotations
@@ -77,6 +79,8 @@ class WorkloadBody(BaseModel):
     projects: List[str] = Field(default_factory=lambda: ["*"])
     inputs: List[WorkloadInput] = Field(default_factory=list)
     fixed_inputs: Dict[str, Any] = Field(default_factory=dict, alias="fixedInputs")
+    # Fixed inputs to treat as secrets whatever they are called.
+    secret_inputs: List[str] = Field(default_factory=list, alias="secretInputs", max_length=200)
     # Per project, the repositories a repository input offers. A project not
     # listed gets a free-text field checked against the naming rule.
     repositories: Dict[str, List[str]] = Field(default_factory=dict)
@@ -105,12 +109,19 @@ class PublishBody(WorkloadBody):
     site admin needn't wait for each PMC. Not stored on the workload."""
 
     add_to: List[str] = Field(default_factory=list, alias="addTo", max_length=200)
+    # Saved secrets to leave as they are; their values are never sent out, so
+    # the form can't send them back. None: the caller doesn't know of this.
+    keep_secrets: Optional[List[str]] = Field(None, alias="keepSecrets", max_length=200)
 
     @model_validator(mode="after")
     def _add_to(self) -> "PublishBody":
         bad = [p for p in self.add_to if not PROJECT_NAME_RE.match(p)]
         if bad:
             raise ValueError(f"not project names: {sorted(set(bad))}")
+        kept = set(self.keep_secrets or [])
+        both = kept & (set(self.fixed_inputs) | {i.name for i in self.inputs})
+        if both:
+            raise ValueError(f"kept as saved, and also set another way: {sorted(both)}")
         if "*" not in self.projects:
             outside = sorted(set(self.add_to) - set(self.projects))
             if outside:
@@ -118,8 +129,15 @@ class PublishBody(WorkloadBody):
         return self
 
 
+class SecretSaved(BaseModel):
+    """Who saved a secret and when: shown in place of its value."""
+    by: str
+    at: datetime
+
+
 class Workload(WorkloadBody):
     id: str
+    secrets_saved: Dict[str, SecretSaved] = Field(default_factory=dict, alias="secretsSaved")
     published_by: Optional[str] = Field(None, alias="publishedBy")
     published_at: Optional[datetime] = Field(None, alias="publishedAt")
     updated_at: Optional[datetime] = Field(None, alias="updatedAt")

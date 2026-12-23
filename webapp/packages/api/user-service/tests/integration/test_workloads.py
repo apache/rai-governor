@@ -262,7 +262,8 @@ def test_admins_change_and_unpublish(env):
     wid = _publish(c)
     _as(ADMIN)
     full = c.get("/workloads/admin").json()["workloads"]
-    assert full[0]["fixedInputs"]["sourceToken"] == "github_pat_SECRET"
+    assert full[0]["fixedInputs"] == {"outputRepo": "apache/tooling-runbooks"}
+    assert [s["name"] for s in full[0]["savedSecrets"]] == ["sourceToken"]
     assert c.delete(f"/workloads/admin/{wid}").status_code == 204
     assert c.get("/workloads/admin").json()["workloads"] == []
 
@@ -490,3 +491,119 @@ def test_a_site_admin_publishes_and_adds_to_project_pages_in_one_step(env):
     assert c.post("/workloads/admin", json={**ASVS, "addTo": ["tomcat"]}).status_code == 422
     _as(PMC)
     assert c.post("/workloads/admin", json={**ASVS, "addTo": ["whimsy"]}).status_code == 403
+
+
+# --- secrets a site admin saves ------------------------------------------------
+
+ROOT2 = {"uid": "asf:root2", "is_site_admin": True, "workspaces": []}
+MAIL = {"name": "Mailer", "deployment": "asvs_orchestrate", "projects": ["whimsy"],
+        "inputs": [{"name": "sourceRepo", "label": "Repository", "kind": "repository"}],
+        "fixedInputs": {"ldapPassword": "hunter2-ldap", "relayLogin": "hunter2-marked",
+                        "sourceToken": "hunter2-token", "smtpHost": "mail.example.org", "maxTokens": 5},
+        "secretInputs": ["relayLogin"]}
+SECRETS = ["ldapPassword", "relayLogin", "sourceToken"]
+
+
+def _mailer(c):
+    _as(ADMIN)
+    r = c.post("/workloads/admin", json=MAIL)
+    assert r.status_code == 201, r.text
+    return r
+
+
+def _change(c, wid, **over):
+    body = {**MAIL, "fixedInputs": {"smtpHost": "mail.example.org", "maxTokens": 5}, "secretInputs": [],
+            "keepSecrets": SECRETS, **over}
+    return c.put(f"/workloads/admin/{wid}", json=body)
+
+
+def test_a_saved_secret_is_never_sent_back(env):
+    """Not to the admin who typed it, nor to another."""
+    _, _, c = env
+    first = _mailer(c)
+    wid = first.json()["id"]
+    _as(ROOT2)
+    for r in (first, c.get("/workloads/admin"), _change(c, wid)):
+        assert r.status_code in (200, 201) and "hunter2" not in r.text
+    w = c.get("/workloads/admin").json()["workloads"][0]
+    # What isn't a secret is shown as before, a number named for tokens too.
+    assert w["fixedInputs"] == {"smtpHost": "mail.example.org", "maxTokens": 5}
+    # It says that each is saved, and by whom: keeping one isn't saving it.
+    assert [(s["name"], s["by"]) for s in w["savedSecrets"]] == [(n, "asf:root") for n in SECRETS]
+    assert all(s["at"] for s in w["savedSecrets"])
+
+
+def test_a_kept_secret_still_reaches_the_run_and_a_new_value_replaces_it(env):
+    db, reg, c = env
+    wid = _mailer(c).json()["id"]
+    _as(ROOT2)
+    r = _change(c, wid, keepSecrets=["relayLogin", "sourceToken"], description="changed",
+                fixedInputs={"smtpHost": "mail.example.org", "ldapPassword": "hunter3-ldap"})
+    assert r.status_code == 200 and "hunter" not in r.text
+    assert {s["name"]: s["by"] for s in r.json()["savedSecrets"]} == {
+        "ldapPassword": "asf:root2", "relayLogin": "asf:root", "sourceToken": "asf:root"}
+    assert db.get("workloads", wid)["fixedInputs"] == {
+        "smtpHost": "mail.example.org", "ldapPassword": "hunter3-ldap",
+        "relayLogin": "hunter2-marked", "sourceToken": "hunter2-token"}
+    _as(PMC)
+    assert c.post(f"/workloads/{wid}/add", json={"project": "whimsy"}).status_code == 201
+    run = c.post(f"/workloads/{wid}/run", json={"project": "whimsy", "inputs": {"sourceRepo": "apache/whimsy"}})
+    rec = _wait(reg, run.json()["runId"])
+    # The agent got them (it returns its inputs); what the run shows doesn't
+    # hold them, the one only marked as a secret included.
+    assert rec.status == "success" and set(rec.result["saw"]) >= {"relayLogin", "ldapPassword", "smtpHost"}
+    assert rec.result["saw"]["smtpHost"] == "mail.example.org"
+    assert "hunter" not in json.dumps(rec.to_full(), default=str)
+
+
+def test_a_saved_secret_cannot_be_turned_into_something_shown(env):
+    db, _, c = env
+    wid = _mailer(c).json()["id"]
+    db.save("deployments", "other", {"_id": "other", "agentId": "a1"})
+    before = db.get("workloads", wid)["fixedInputs"]
+    # Pointed at another agent, which would be handed it.
+    r = _change(c, wid, deployment="other")
+    assert r.status_code == 400 and "again" in r.json()["detail"]
+    # Made an input members set, or sent another value at the same time.
+    assert _change(c, wid, inputs=[{"name": "ldapPassword", "label": "x"}]).status_code == 422
+    assert _change(c, wid, fixedInputs={"ldapPassword": "x"}).status_code == 422
+    # One that was never saved, or isn't a secret.
+    for name in ("nothing", "smtpHost"):
+        assert _change(c, wid, fixedInputs={}, keepSecrets=[*SECRETS, name]).status_code == 400
+    assert db.get("workloads", wid)["fixedInputs"] == before
+    # No longer marked: a kept one stays a secret all the same.
+    r = _change(c, wid, secretInputs=[])
+    assert "relayLogin" in [s["name"] for s in r.json()["savedSecrets"]] and "hunter2" not in r.text
+
+
+def test_a_page_from_before_does_not_drop_a_secret_unawares(env):
+    db, _, c = env
+    wid = _mailer(c).json()["id"]
+    old = {k: v for k, v in MAIL.items() if k != "secretInputs"}
+    r = c.put(f"/workloads/admin/{wid}", json={**old, "fixedInputs": {"smtpHost": "h"}})
+    assert r.status_code == 409 and "Reload" in r.json()["detail"]
+    assert db.get("workloads", wid)["fixedInputs"]["ldapPassword"] == "hunter2-ldap"
+    # Said outright, dropping one is fine.
+    r = _change(c, wid, keepSecrets=["sourceToken"])
+    assert [s["name"] for s in r.json()["savedSecrets"]] == ["sourceToken"]
+
+
+def test_a_workload_saved_before_this_hides_its_secrets_too(env):
+    db, _, c = env
+    wid = _mailer(c).json()["id"]
+    doc = db.get("workloads", wid)
+    for k in ("secretsSaved", "secretInputs"):
+        doc.pop(k)
+    db.save("workloads", wid, doc)
+    r = c.get("/workloads/admin")
+    w = r.json()["workloads"][0]
+    assert w["savedSecrets"] == [{"name": n, "by": None, "at": None} for n in ("ldapPassword", "sourceToken")]
+    assert "hunter2-ldap" not in r.text
+    assert _change(c, wid, keepSecrets=["ldapPassword", "sourceToken"]).status_code == 200
+
+
+def test_secrets_are_text_and_publishing_cannot_keep_one(env):
+    _, _, c = env
+    _as(ADMIN)
+    assert c.post("/workloads/admin", json={**MAIL, "secretInputs": ["maxTokens"]}).status_code == 400
+    assert c.post("/workloads/admin", json={**MAIL, "keepSecrets": ["other"]}).status_code == 400

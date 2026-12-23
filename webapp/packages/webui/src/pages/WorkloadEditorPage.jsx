@@ -26,10 +26,11 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import workloadService from '../services/workloadService';
-import { bodyFrom, humanize, isSecretName, repositoriesText, rowsFor } from '../components/workloads/publishForm';
+import { bodyFrom, humanize, isSecretName, isSecretRow, repositoriesText, rowsFor, savedText } from '../components/workloads/publishForm';
 
 const ROLES = [
   { value: 'member', label: 'Members set it' },
@@ -58,6 +59,32 @@ function SecretField({ label, value, onChange }) {
         </InputAdornment>
       ) } }}
     />
+  );
+}
+
+// A saved secret: that it is saved, and a way to put another in its place.
+// The API never sends the value, so there is nothing here to show.
+function SavedSecret({ row, onChange }) {
+  if (!row.replacing) {
+    return (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', minHeight: 40 }}>
+        <LockOutlinedIcon fontSize="small" sx={{ color: '#52525b' }} />
+        <Typography variant="body2">{savedText(row.saved)}. It can&apos;t be shown again.</Typography>
+        <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} aria-label={`Replace ${row.name}`}
+          onClick={() => onChange({ ...row, replacing: true, value: '' })}>
+          Replace
+        </Button>
+      </Box>
+    );
+  }
+  return (
+    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+      <SecretField label="New value" value={row.value} onChange={(value) => onChange({ ...row, value })} />
+      <Button size="small" sx={{ textTransform: 'none', whiteSpace: 'nowrap', color: '#52525b' }}
+        onClick={() => onChange({ ...row, replacing: false, value: '' })}>
+        Keep the saved one
+      </Button>
+    </Box>
   );
 }
 
@@ -96,12 +123,18 @@ function InputRow({ row, onChange }) {
               label={<Typography variant="body2">Required</Typography>} />
           </Box>
         )}
-        {row.role === 'fixed' && (isSecretName(row.name)
-          ? <SecretField label="Value (members never see it)" value={row.value} onChange={set('value')} />
+        {row.role === 'fixed' && row.saved && <SavedSecret row={row} onChange={onChange} />}
+        {row.role === 'fixed' && !row.saved && (isSecretRow(row)
+          ? <SecretField label="Value (can't be shown again once saved)" value={row.value} onChange={set('value')} />
           : <TextField size="small" fullWidth label="Value (members see only that it's set)" value={row.value}
               onChange={(e) => set('value')(e.target.value)} sx={FIELD}
               helperText={row.json ? 'JSON: sent to the agent as a number, list or object, not text' : undefined} />)}
-        {row.role === 'fixed' && isSecretName(row.name) && (
+        {row.role === 'fixed' && !row.saved && !row.json && !isSecretName(row.name) && (
+          <FormControlLabel sx={{ display: 'flex' }}
+            control={<Checkbox size="small" checked={Boolean(row.secret)} onChange={(e) => set('secret')(e.target.checked)} />}
+            label={<Typography variant="body2">Secret: hide it from everyone once saved</Typography>} />
+        )}
+        {row.role === 'fixed' && isSecretRow(row) && (
           <Typography variant="caption" sx={{ color: '#71717a' }}>Scrubbed from every run's log, result and error.</Typography>
         )}
         {row.role === 'unused' && (
@@ -236,7 +269,7 @@ export default function WorkloadEditorPage() {
         <Paper variant="outlined" sx={{ p: 3 }} component="section" aria-label="Inputs">
           <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>Inputs</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            {counts.member} set by members, {counts.fixed} fixed by you. Members never see fixed values; runs record only their names.
+            {counts.member} set by members, {counts.fixed} fixed by you. Members never see fixed values; runs record only their names. Passwords and tokens can't be shown again once saved, to site admins either.
           </Typography>
           {form.rows.length === 0 && <Typography variant="body2" color="text.secondary">This agent declares no inputs.</Typography>}
           {form.rows.map((r, n) => (

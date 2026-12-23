@@ -113,8 +113,8 @@ describe('WorkloadEditorPage', () => {
     workloadService.catalog.mockResolvedValue({ workloads: [] });
     pages('/workload-catalog/new?deployment=asvs_orchestrate');
     expect(await screen.findByDisplayValue('Asvs orchestrate')).toBeInTheDocument();
-    expect(screen.getByText('2 set by members, 2 fixed by you. Members never see fixed values; runs record only their names.')).toBeInTheDocument();
-    const secret = screen.getByLabelText('Value (members never see it)');
+    expect(screen.getByText('2 set by members, 2 fixed by you. Members never see fixed values; runs record only their names. Passwords and tokens can\'t be shown again once saved, to site admins either.')).toBeInTheDocument();
+    const secret = screen.getByLabelText('Value (can\'t be shown again once saved)');
     expect(secret).toHaveAttribute('type', 'password');
     fireEvent.change(secret, { target: { value: 'github_pat_x' } });
     fireEvent.change(screen.getByLabelText('Projects (LDAP names, comma-separated)'), { target: { value: 'tooling' } });
@@ -132,7 +132,7 @@ describe('WorkloadEditorPage', () => {
     workloadService.catalog.mockResolvedValue({ workloads: [] });
     pages('/workload-catalog/new?deployment=asvs_orchestrate');
     await screen.findByDisplayValue('Asvs orchestrate');
-    fireEvent.change(screen.getByLabelText('Value (members never see it)'), { target: { value: 'github_pat_x' } });
+    fireEvent.change(screen.getByLabelText('Value (can\'t be shown again once saved)'), { target: { value: 'github_pat_x' } });
     fireEvent.change(screen.getByLabelText('Projects (LDAP names, comma-separated)'), { target: { value: 'tooling, whimsy' } });
     fireEvent.click(screen.getByRole('button', { name: 'All of the above' }));
     expect(screen.getByLabelText(/Add to these projects' Workloads pages now/)).toHaveValue('tooling, whimsy');
@@ -164,6 +164,60 @@ describe('WorkloadEditorPage', () => {
     expect(body.fixedInputs).toEqual({ sourceToken: 'TOPSECRET', n: 5 });
   });
 
+  const saved = (over) => ({
+    id: 'm', name: 'Mailer', deployment: 'asvs_orchestrate', projects: ['*'], inputs: [], enabled: true, repositories: {},
+    fixedInputs: { smtpHost: 'mail.example.org' },
+    savedSecrets: [{ name: 'ldapPassword', by: 'asf:akm', at: '2026-12-23T12:00:00Z' }, { name: 'relayLogin', by: null, at: null }],
+    ...over,
+  });
+
+  it('says a secret is saved, can\'t show it, and keeps it on saving', async () => {
+    workloadService.catalog.mockResolvedValue({ workloads: [saved()] });
+    workloadService.update.mockResolvedValue({});
+    pages('/workload-catalog/m');
+    expect(await screen.findByText('Saved 23 Dec 2026 by akm. It can\'t be shown again.')).toBeInTheDocument();
+    expect(screen.getByText('Saved. It can\'t be shown again.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(workloadService.update).toHaveBeenCalled());
+    const body = workloadService.update.mock.calls[0][1];
+    expect(body.keepSecrets).toEqual(['ldapPassword', 'relayLogin']);
+    expect(body.fixedInputs).toEqual({ smtpHost: 'mail.example.org' });
+  });
+
+  it('replaces a saved secret, but not with nothing', async () => {
+    workloadService.catalog.mockResolvedValue({ workloads: [saved()] });
+    workloadService.update.mockResolvedValue({});
+    pages('/workload-catalog/m');
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace relayLogin' }));
+    const field = screen.getByLabelText('New value');
+    expect(field).toHaveAttribute('type', 'password');
+    expect(field).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('relayLogin: enter the new value, or keep the saved one')).toBeInTheDocument();
+    expect(workloadService.update).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: 'fresh' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(workloadService.update).toHaveBeenCalled());
+    // Still marked: its name alone doesn't say it's a secret.
+    expect(workloadService.update.mock.calls[0][1]).toMatchObject({
+      keepSecrets: ['ldapPassword'], secretInputs: ['relayLogin'],
+      fixedInputs: { smtpHost: 'mail.example.org', relayLogin: 'fresh' },
+    });
+  });
+
+  it('marks a fixed value as a secret', async () => {
+    workloadService.catalog.mockResolvedValue({ workloads: [saved({ savedSecrets: [] })] });
+    workloadService.update.mockResolvedValue({});
+    pages('/workload-catalog/m');
+    const [box] = await screen.findAllByRole('checkbox', { name: 'Secret: hide it from everyone once saved' });
+    fireEvent.click(box);
+    expect(screen.getByLabelText('Value (can\'t be shown again once saved)', { selector: '[value="mail.example.org"]' }))
+      .toHaveAttribute('type', 'password');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(workloadService.update).toHaveBeenCalled());
+    expect(workloadService.update.mock.calls[0][1]).toMatchObject({ secretInputs: ['smtpHost'], keepSecrets: [] });
+  });
+
   it('going from one workload to a new one starts empty', async () => {
     workloadService.catalog.mockResolvedValue({ workloads: [{
       id: 'a', name: 'A', deployment: 'asvs_orchestrate', projects: ['*'], inputs: [], enabled: true,
@@ -191,7 +245,7 @@ describe('WorkloadCatalogPage', () => {
   it('lists what is published and unpublishes', async () => {
     workloadService.catalog.mockResolvedValue({ workloads: [{
       id: 'asvs-audit', name: 'ASVS audit', deployment: 'asvs_orchestrate', projects: ['tooling'],
-      inputs: [{ name: 'sourceRepo' }], fixedInputs: { sourceToken: 'x' }, enabled: true, publishedBy: 'asf:akm',
+      inputs: [{ name: 'sourceRepo' }], fixedInputs: {}, savedSecrets: [{ name: 'sourceToken', by: 'asf:akm', at: null }], enabled: true, publishedBy: 'asf:akm',
       addedTo: ['tooling'],
     }] });
     workloadService.unpublish.mockResolvedValue(null);

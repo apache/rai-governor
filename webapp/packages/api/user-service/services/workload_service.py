@@ -2,7 +2,7 @@
 
 Kept in the ``workloads`` collection. Committers see a workload only for
 projects it is published to, and never its fixed inputs; site admins see
-and change everything.
+and change everything but saved secrets, which they can only replace.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
-from models.workload import Workload, WorkloadBody
+from models.workload import SecretSaved, Workload, WorkloadBody
 
 WORKLOADS_DB = "workloads"
 # Which published workloads each project has added to its page, with the
@@ -77,21 +77,63 @@ def _dump(w: Workload) -> Dict[str, Any]:
     return w.model_dump(mode="json", by_alias=True)
 
 
+def _settle_secrets(body: WorkloadBody, uid: str, old: Optional[Workload] = None) -> Dict[str, Any]:
+    """The workload's fields from ``body``, with the saved secrets it keeps
+    put back from ``old``.
+
+    A secret's value never leaves the server, so nothing here may turn one
+    into a value that does: a kept secret stays marked as one, and can't be
+    kept while the workload is pointed at another agent, which would be
+    handed it.
+    """
+    fields = {k: v for k, v in body.model_dump(by_alias=True).items() if k not in ("addTo", "keepSecrets")}
+    fixed = dict(fields["fixedInputs"])
+    saved = {k: old.fixed_inputs[k] for k in secret_names(old)} if old else {}
+    keep = getattr(body, "keep_secrets", None)
+    if keep is None:
+        lost = sorted(set(saved) - set(fixed))
+        if lost:
+            # A page loaded before secrets were kept back: it doesn't know
+            # they exist, and saving would drop them.
+            raise HTTPException(status_code=409, detail=(
+                f"This page is out of date and would drop {', '.join(lost)}. Reload it and try again."))
+    missing = sorted(set(keep or []) - set(saved))
+    if missing:
+        raise HTTPException(status_code=400, detail=f"No saved value for {', '.join(missing)}: enter one")
+    if keep and body.deployment != old.deployment:
+        raise HTTPException(status_code=400, detail=(
+            f"The agent changed, so enter {', '.join(sorted(keep))} again"))
+    marked = set(fields["secretInputs"]) | set(keep or [])
+    fixed.update({k: saved[k] for k in keep or []})
+    for k in marked & set(fixed):
+        if not isinstance(fixed[k], str):
+            raise HTTPException(status_code=400, detail=f"{k} is a secret, so it must be text")
+    fields["fixedInputs"] = fixed
+    fields["secretInputs"] = sorted(marked & set(fixed))
+    now = _now()
+    fields["secretsSaved"] = {
+        k: (old.secrets_saved.get(k) if k in (keep or []) else SecretSaved(by=uid, at=now))
+        for k, v in fixed.items() if is_secret(k, v, marked)}
+    fields["secretsSaved"] = {k: v for k, v in fields["secretsSaved"].items() if v}
+    return fields
+
+
 def create_workload(db, body: WorkloadBody, uid: str) -> Workload:
+    fields = _settle_secrets(body, uid)
     base = _slug(body.name)
     if base in RESERVED_IDS:
         base = f"w-{base}"
     existing = {w.id for w in list_workloads(db)}
     wid = base if base not in existing else f"{base}-{secrets.token_hex(2)}"
     now = _now()
-    w = Workload(**body.model_dump(by_alias=True), id=wid, publishedBy=uid, publishedAt=now, updatedAt=now)
+    w = Workload(**fields, id=wid, publishedBy=uid, publishedAt=now, updatedAt=now)
     db.save(WORKLOADS_DB, wid, _dump(w))
     return w
 
 
-def update_workload(db, workload_id: str, body: WorkloadBody) -> Workload:
+def update_workload(db, workload_id: str, body: WorkloadBody, uid: str) -> Workload:
     old = get_workload(db, workload_id)
-    w = Workload(**body.model_dump(by_alias=True), id=old.id, publishedBy=old.published_by,
+    w = Workload(**_settle_secrets(body, uid, old), id=old.id, publishedBy=old.published_by,
                  publishedAt=old.published_at, updatedAt=_now())
     doc = _dump(w)
     try:
@@ -273,20 +315,38 @@ def catalog_entry(w: Workload, project: str) -> Dict[str, Any]:
     return {k: v[k] for k in ("id", "name", "description", "inputs", "fixedInputNames", "produces", "typicalDuration")}
 
 
-SECRET_NAME_RE = re.compile(r"token|secret|password|passwd|key|pat\b|credential|auth", re.I)
+SECRET_NAME_RE = re.compile(r"token|secret|password|passwd|pwd|passphrase|key|pat\b|credential|auth", re.I)
+
+
+def is_secret(name: str, value: Any, marked) -> bool:
+    """A fixed input that is a secret: marked as one, or text whose name says
+    so (``maxTokens: 5`` isn't). One left blank has nothing to keep back."""
+    return isinstance(value, str) and bool(value) and (name in marked or bool(SECRET_NAME_RE.search(name)))
+
+
+def secret_names(w: Workload) -> List[str]:
+    return sorted(k for k, v in w.fixed_inputs.items() if is_secret(k, v, w.secret_inputs))
 
 
 def secret_values(w: Workload) -> List[str]:
     """The fixed inputs to keep out of everything a run shows its project
-    (result, error, ops log, trace): those named as secrets. The rest (an
+    (result, error, ops log, trace): the secrets. The rest (an
     output repository, a directory) stay readable, so members can find what
     the run published; all of them are names only in the run's inputs."""
-    return [v for k, v in w.fixed_inputs.items()
-            if SECRET_NAME_RE.search(k) and isinstance(v, str) and len(v) >= 6]
+    return [w.fixed_inputs[k] for k in secret_names(w) if len(w.fixed_inputs[k]) >= 6]
 
 
 def admin_view(w: Workload) -> Dict[str, Any]:
-    return _dump(w)
+    """What a site admin sees: all of it but the secrets' values. For each of
+    those, that it is saved, by whom and when (null for one saved before
+    that was recorded)."""
+    v = _dump(w)
+    saved = v.pop("secretsSaved")
+    v["savedSecrets"] = [{"name": k, "by": (saved.get(k) or {}).get("by"), "at": (saved.get(k) or {}).get("at")}
+                         for k in secret_names(w)]
+    for k in secret_names(w):
+        del v["fixedInputs"][k]
+    return v
 
 
 def check_value(w: Workload, i, project: str, v: Any) -> str:

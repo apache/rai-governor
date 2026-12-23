@@ -11,7 +11,7 @@ Three levels:
 | Data | Where | Level | Notes |
 |---|---|---|---|
 | Saved LLM API keys | CouchDB `users`, `apiKeys` | Secret | Stored in plaintext. Sent back to the browser masked to the last four characters |
-| Workload fixed inputs (tokens a site admin sets) | CouchDB `workloads` | Secret | Only site admins see them. A run stores a placeholder in their place and scrubs their values from what it shows |
+| Workload fixed inputs (tokens a site admin sets) | CouchDB `workloads` | Secret | Those that are secrets (named for a password, token or key, or marked as one when publishing) are never sent back once saved, to site admins either: they can be replaced, not read. Only site admins see the rest. Stored in plaintext, and anyone who can change the agent's code can have it give away what it is handed. A run stores a placeholder in their place and scrubs their values from what it shows |
 | Session ids | `gofannon_sid` cookie | Secret | Stored only as a SHA-256 |
 | Service credentials | Environment (see [Secrets](#secrets)) | Secret | |
 | Agent code, config and env vars | CouchDB `agents`, `deployments` | Restricted | Agent env vars are plaintext and documented as not for secrets |
@@ -27,7 +27,7 @@ Three levels:
 ## Who sees which fields
 
 - **A user's saved LLM keys:** the user, masked. Calls use the real key.
-- **Fixed inputs:** site admins. Members starting a workload see their own inputs and only the names of the fixed ones.
+- **Fixed inputs:** site admins, except the values of saved secrets, which nobody sees. Members starting a workload see their own inputs and only the names of the fixed ones.
 - **Run inputs and results:** the run's owner, its project's PMC and site admins (`can_see_run`), who may also stop it. They may also discuss a finished run with a model ("Discuss this run"), on their own allowance: the server adds the stored, scrubbed result to each question and keeps neither the result nor the conversation. The model gets no tools. A scheduled run's owner is `schedule:<project>`, so only the PMC and site admins see it. A project's results can hold security findings, so its committers see only the runs they start. A project's data-store records are for its PMC and site admins.
 - **Memory:** a run for a project (every workload run) writes to the project's domain, named for it, and reads only that domain and any `MEMORY_OPEN_DOMAINS`, guidance and earlier decisions included. Its PMC and site admins read and review it; committers don't, since it holds findings. A run for no project writes to the shared domains (`MEMORY_DOMAINS`, default `dom-scan`), which only site admins and `MEMORY_WRITERS` read unless listed in `MEMORY_OPEN_DOMAINS`. What earlier runs for no project wrote to `dom-scan`, triage included, isn't moved, and a project's runs don't see it unless `dom-scan` is open. Rules in [memory.md](../memory.md).
 - **Agents, pipelines, deployments, MCP and specs:** only those allowed to run agent code (`AGENT_EXEC_ALLOWED`), since agent config can hold secrets.

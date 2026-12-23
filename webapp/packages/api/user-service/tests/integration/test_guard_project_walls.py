@@ -89,6 +89,7 @@ def world(monkeypatch):
         _Who.user = user
         return c
 
+    as_.db = db
     r = as_(ADMIN).post("/workloads/admin", json=WORKLOAD)
     assert r.status_code == 201, r.text
     wid = r.json()["id"]
@@ -201,7 +202,9 @@ def _intact(as_, ids):
     assert {r["userId"] for r in runs} <= {"asf:alice", "asf:bob"}, "someone outside whimsy ran its workload"
     assert as_(ALICE).get("/data-store/namespaces/notes/records/k").json()["value"] == MINE
     w = as_(ADMIN).get("/workloads/admin").json()["workloads"]
-    assert [(x["name"], x["projects"], x["fixedInputs"]["sourceToken"]) for x in w] == [("Scan", ["whimsy"], TOKEN)]
+    assert [(x["name"], x["projects"], [s["name"] for s in x["savedSecrets"]]) for x in w] == [
+        ("Scan", ["whimsy"], ["sourceToken"])]
+    assert as_.db.get("workloads", ids["workload_id"])["fixedInputs"]["sourceToken"] == TOKEN
 
 
 @pytest.mark.parametrize("who", [BOB, CAROL, MALLORY], ids=["a-committer", "another-pmc", "no-project"])
@@ -223,7 +226,8 @@ def test_the_sweep_can_see_the_markers(world):
     for mark in (RESULT, ENTRY, SUMMARY, RECORD):
         assert mark in seen, mark
     assert PAGE in " ".join(_ask_everything(app, as_(BOB), ids, only=("GET",), marks=[PAGE])[0])
-    assert TOKEN in " ".join(_ask_everything(app, as_(ADMIN), ids, only=("GET",))[0])
+    # Not the token: once saved, no route gives it to anyone, site admins too.
+    assert TOKEN not in " ".join(_ask_everything(app, as_(ADMIN), ids, only=("GET",))[0])
     # (No route names another person's own store, so MINE is only ever a
     # leak; _intact reads it back as Alice.)
 

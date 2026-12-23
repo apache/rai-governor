@@ -8,7 +8,7 @@ projects' pages when publishing or changing it (addTo). Members see and run what
 project added; the run, its data-store records and its memory entries are
 the project's (ISSUE-002). Running needs no right to run agent code: the
 code is the admin's, the member sets only the listed inputs. Site admins
-alone see fixed inputs.
+alone see fixed inputs, and nobody sees a saved secret again.
 """
 
 from __future__ import annotations
@@ -141,7 +141,7 @@ def publish(body: PublishBody, user: dict = Depends(_site_admin), db=Depends(get
 @router.put("/admin/{workload_id}")
 def change(workload_id: str, body: PublishBody, user: dict = Depends(_site_admin), db=Depends(get_db)):
     _check_deployment(db, body.deployment)
-    w = ws.update_workload(db, workload_id, body)
+    w = ws.update_workload(db, workload_id, body, user["uid"])
     return {**ws.admin_view(w), **_add_now(db, w, body.add_to, user["uid"])}
 
 
