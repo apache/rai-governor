@@ -412,6 +412,31 @@ def test_a_probe_for_a_route_that_does_not_exist_is_logged_quietly_and_short(mon
         assert len(kw["message"]) < 350
 
 
+def test_the_admin_panels_password_and_other_secret_headers_stay_out_of_the_log(monkeypatch):
+    """Every request's headers are logged, twice. X-Admin-Password was among
+    them: the panel's password, in the log on each use of the panel."""
+    from services.observability_service import get_sanitized_request_data
+    client, logger = _middleware_app(monkeypatch)
+    secret = {"X-Admin-Password": "hunter2-panel", "Proxy-Authorization": "Basic aHVudGVyMg==",
+              "X-GitHub-Token": "ghp_hunter2", "X-Client-Secret": "hunter2-cs", "Cookie": "gofannon_sid=hunter2-sid"}
+    client.get("/runs/r1", headers={**secret, "X-Request-Id": "kept-7"})
+    assert logger.log.call_args_list
+    for call in logger.log.call_args_list:
+        logged = repr(call)
+        assert "hunter2" not in logged and "aHVudGVyMg" not in logged
+        assert call.kwargs["metadata"]["headers"]["x-request-id"] == "kept-7"
+
+    class _Req:
+        method, client = "GET", None
+        headers = {**secret, "X-Request-Id": "kept-7"}
+        query_params = ""
+
+        class url:
+            path = "/x"
+    data = get_sanitized_request_data(_Req())
+    assert "hunter2" not in repr(data) and data["headers"] == {"X-Request-Id": "kept-7"}
+
+
 def test_a_404_from_a_real_route_is_still_a_warning(monkeypatch):
     client, logger = _middleware_app(monkeypatch)
     assert client.get("/runs/nope").status_code == 404

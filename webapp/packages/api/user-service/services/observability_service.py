@@ -499,7 +499,14 @@ class ObservabilityMiddleware(BaseHTTPMiddleware):
 # and each request is logged twice.
 _LOG_FIELD_MAX = 256
 _LOG_HEADERS_MAX = 30
-_UNLOGGED_HEADERS = frozenset({"authorization", "cookie", "x-api-key"})
+_UNLOGGED_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "x-api-key",
+                               "x-admin-password"})
+# And any header named for a secret, whoever adds it later.
+_SECRET_HEADER_RE = re.compile(r"password|passwd|secret|token|api[-_]?key|credential", re.I)
+
+
+def _unlogged(name: str) -> bool:
+    return name.lower() in _UNLOGGED_HEADERS or bool(_SECRET_HEADER_RE.search(name))
 
 
 def _clip(value: str, limit: int = _LOG_FIELD_MAX) -> str:
@@ -511,7 +518,7 @@ def _clip(value: str, limit: int = _LOG_FIELD_MAX) -> str:
 def _logged_headers(headers) -> Dict[str, str]:
     out: Dict[str, str] = {}
     for k, v in headers.items():
-        if k.lower() in _UNLOGGED_HEADERS:
+        if _unlogged(k):
             continue
         if len(out) >= _LOG_HEADERS_MAX:
             out["..."] = f"{len(headers) - _LOG_HEADERS_MAX} more headers"
@@ -529,6 +536,6 @@ def get_sanitized_request_data(request: Optional[Request]) -> Dict[str, Any]:
         "method": request.method,
         "path": request.url.path,
         "query_params": str(request.query_params),
-        "headers": {k: v for k, v in request.headers.items() if k.lower() not in ['authorization', 'cookie', 'x-api-key']},
+        "headers": {k: v for k, v in request.headers.items() if not _unlogged(k)},
         "client_host": request.client.host if request.client else "unknown",
     }

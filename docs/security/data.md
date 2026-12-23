@@ -22,7 +22,7 @@ Three levels:
 | Chat sessions | CouchDB `sessions` | Restricted | Owner only |
 | Workers, workload catalogue | CouchDB `gofannon_workers`, `project_workloads` | Internal | |
 | Workload schedules | CouchDB `workload_schedules`, `workload_schedule_firings` | Internal | Cadence and inputs set by a project's PMC; members of the project see them. Fixed inputs are not stored here |
-| Logs | stdout, or CloudWatch/GCP when configured | Internal | Passed through `redact()`; no session cookies or authorization headers. Text that `redact()` fails on is replaced with `[redaction failed]`, never passed through; the first failure is logged, later ones counted |
+| Logs | stdout, or CloudWatch/GCP when configured | Internal | Passed through `redact()`; no session cookies, authorization headers, admin panel password, or any header named for a password, secret, token, key or credential. Text that `redact()` fails on is replaced with `[redaction failed]`, never passed through; the first failure is logged, later ones counted |
 
 ## Who sees which fields
 
