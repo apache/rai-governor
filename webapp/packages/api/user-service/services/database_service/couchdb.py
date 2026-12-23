@@ -79,6 +79,16 @@ STATS_DDOC = {
 }
 
 
+def _check_doc_id(doc_id: str, status: int = 404) -> None:
+    """Only a document's id reaches CouchDB as one. Ids come from request
+    paths and bodies (a run, an entry, a workload), and CouchDB answers
+    ``GET /db/_all_docs``, ``/db/_changes``, ``/db/_security`` or ``/db/``
+    (an empty id) with something that is not a document: every id in the
+    database, or its settings. Callers took those for a malformed record."""
+    if not isinstance(doc_id, str) or not doc_id or doc_id.startswith("_"):
+        raise HTTPException(status_code=status, detail="Not a document id")
+
+
 def _kept_id(user_id: str) -> str:
     return f"namespaces:{user_id}"
 
@@ -116,6 +126,7 @@ class CouchDBService(DatabaseService):
             return self.server.create(db_name)
 
     def get(self, db_name: str, doc_id: str) -> Dict[str, Any]:
+        _check_doc_id(doc_id)
         db = self._get_or_create_db(db_name)
         doc = db.get(doc_id)
         if not doc:
@@ -134,6 +145,7 @@ class CouchDBService(DatabaseService):
         that wants the safety of automatic rev resolution should call
         ``DataStoreService.set()``, which handles conflict retry.
         """
+        _check_doc_id(doc_id, 400)
         db = self._get_or_create_db(db_name)
         doc["_id"] = doc_id
         # If the doc has a _rev='', that's a serialization artifact;
@@ -148,6 +160,7 @@ class CouchDBService(DatabaseService):
             raise HTTPException(status_code=409, detail=f"Document update conflict: {e}")
 
     def delete(self, db_name: str, doc_id: str):
+        _check_doc_id(doc_id)
         db = self._get_or_create_db(db_name)
         if doc_id in db:
             doc = db[doc_id]
