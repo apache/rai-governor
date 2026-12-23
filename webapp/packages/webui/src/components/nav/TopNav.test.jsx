@@ -1,7 +1,7 @@
 // The top bar: one space switcher, the five places a space has for this
 // person, and the Build and Admin menus by role.
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import TopNav from './TopNav';
 import { AuthContext } from '../../contexts/AuthContextValue';
@@ -91,6 +91,21 @@ describe('TopNav', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Space: tooling' }));
     fireEvent.click(within(screen.getByRole('menu')).getByText('whimsy'));
     expect(screen.getByTestId('where')).toHaveTextContent('/projects/whimsy/workloads');
+  });
+
+  it('links to the admin panel only in a build that has it', () => {
+    // Off, as on gov.apache.org: the link led to a page that isn't there.
+    bar({ user: { canAuthor: true, isSiteAdmin: true }, route: '/projects/tooling/workloads' });
+    fireEvent.click(screen.getByRole('button', { name: 'Admin' }));
+    expect(screen.getByRole('menuitem', { name: 'Workload catalog' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Admin panel' })).toBeNull();
+    cleanup();
+    vi.stubEnv('VITE_ADMIN_PANEL_ENABLED', 'true');
+    bar({ user: { canAuthor: true, isSiteAdmin: true }, route: '/projects/tooling/workloads' });
+    fireEvent.click(screen.getByRole('button', { name: 'Admin' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Admin panel' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/admin');
+    vi.unstubAllEnvs();
   });
 
   it('gives authors Build and site admins Admin, and lets a site admin open any project', () => {

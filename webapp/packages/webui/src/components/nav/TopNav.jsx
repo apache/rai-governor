@@ -9,6 +9,7 @@ import {
 } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { AuthContext } from '../../contexts/AuthContextValue';
+import { isAdminPanelEnabled } from '../../config/adminPanel';
 import {
   ME, SHARED, PLACE_ORDER, isProject, placeOf, placesFor, sharedDomains, spaceLabel, useSpace,
 } from '../../contexts/SpaceContextValue';
@@ -23,9 +24,10 @@ const BUILD = [
   { label: 'Demo apps', to: '/demo-apps' },
   { label: 'Chat', to: '/chat' },
 ];
-const ADMIN = [
+// The admin panel's page exists only in a build that switches it on.
+const adminItems = () => [
   { label: 'Workload catalog', to: '/workload-catalog' },
-  { label: 'Admin panel', to: '/admin' },
+  ...(isAdminPanelEnabled() ? [{ label: 'Admin panel', to: '/admin' }] : []),
 ];
 
 const barButton = (active) => ({
@@ -152,7 +154,7 @@ export default function TopNav() {
       </Box>
       <Box sx={{ display: 'flex', gap: 0.5, ml: 1.5 }}>
         {user?.canAuthor !== false && <NavMenu label="Build" items={BUILD} />}
-        {user?.isSiteAdmin && <NavMenu label="Admin" items={ADMIN} />}
+        {user?.isSiteAdmin && <NavMenu label="Admin" items={adminItems()} />}
       </Box>
     </Box>
   );

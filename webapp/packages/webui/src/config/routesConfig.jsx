@@ -28,14 +28,10 @@ import { AgentCreationFlowProvider } from '../pages/AgentCreationFlow/AgentCreat
 import { DemoCreationFlowProvider } from '../pages/DemoCreationFlow/DemoCreationFlowContext';
 import ProfilePage from '../pages/ProfilePage';
 import AdminPanel from '../pages/AdminPanel';
+import { isAdminPanelEnabled } from './adminPanel';
 import AuthorsOnly from '../components/AuthorsOnly';
 // import extendRoutes from '../extensions/routes/routeExtensions';
 
-const isAdminPanelEnabled = () => {
-  const envValue = import.meta.env.VITE_ADMIN_PANEL_ENABLED ?? 'false';
-  const raw = envValue.toString();
-  return raw.toLowerCase() === 'true';
-};
 
 export const defaultRoutes = [
   {
