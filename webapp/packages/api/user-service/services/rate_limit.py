@@ -73,6 +73,8 @@ LIMITS = {
     "login": _env_limit("login", "30/minute"),
     # Browser log events, per user (or per IP before sign-in).
     "client_log": _env_limit("client_log", "120/minute"),
+    # The admin panel's routes, each of which checks its password.
+    "admin_panel": _env_limit("admin_panel", "30/minute"),
     # Starting an agent run, a deployed agent or a workload.
     "run_start": _env_limit("run_start", "60/hour"),
     "memory_search": _env_limit("memory_search", "120/minute"),

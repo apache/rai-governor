@@ -98,6 +98,7 @@ The app limits sign-in, client log events and the routes that start work or writ
 |---|---|---|---|
 | Sign-in start and callback (`/auth/login`, `/auth/callback`); a sign-in is two requests | 30/minute | Client IP | `RATE_LIMIT_LOGIN` |
 | Client log events (`/log/client`) | 120/minute | Session user, else client IP | `RATE_LIMIT_CLIENT_LOG` |
+| The admin panel's routes (`/admin/users`), each a check of its password | 30/minute | Session user, else client IP | `RATE_LIMIT_ADMIN_PANEL` |
 | Starting an agent run, a deployed agent or a workload | 60/hour | User | `RATE_LIMIT_RUN_START` |
 | Memory search | 120/minute | User | `RATE_LIMIT_MEMORY_SEARCH` |
 | Memory recall | 30/minute | User | `RATE_LIMIT_MEMORY_RECALL` |

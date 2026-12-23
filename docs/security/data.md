@@ -58,7 +58,7 @@ Three levels:
 | S3 secret key | eyaml → environment | The SeaweedFS root | By hand, the same way |
 | `OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK`, `LLMAO_API_KEY` | eyaml → `/etc/gofannon/llm-providers.env` (0440) | One provider account each | By hand, the same way |
 | OAuth client secrets | eyaml → `/etc/gofannon/auth.yaml` (0440) | Sign-in with that provider | By hand, the same way |
-| `ADMIN_PANEL_PASSWORD` | Environment, if the admin panel is enabled | The admin panel | By hand. The panel refuses to open while it is unset or `password` |
+| `ADMIN_PANEL_PASSWORD` | Environment, if the admin panel is enabled | The admin panel | By hand. The panel refuses to open while it is unset or `password`. Where people sign in through a provider, the panel also needs a site admin's session |
 | Anthropic access | No static secret: the instance role signs a short-lived JWT (AWS STS, RS256), exchanged for a cached Anthropic token | The Anthropic workspace | Automatic |
 | Users' saved LLM keys | CouchDB `users` | That user's provider account | The user's own |
 

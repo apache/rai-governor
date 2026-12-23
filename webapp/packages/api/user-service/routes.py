@@ -6,7 +6,7 @@ import uuid
 from typing import Optional, Dict, Any, List, Literal, Union
 
 from fastapi.responses import StreamingResponse
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, BackgroundTasks, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from pydantic.config import ConfigDict
 
@@ -229,6 +229,31 @@ SPEND_DENIED_DETAIL = (
 )
 
 
+def _sessions_in_use() -> bool:
+    """Whether people sign in through a provider (ASF OAuth), so a session
+    says who is a site admin."""
+    from auth import get_registry
+    return get_registry().has_any()
+
+
+async def require_admin_panel(
+    request: Request,
+    admin_password: Optional[str] = Header(default=None, alias="X-Admin-Password"),
+) -> None:
+    """The admin panel lists every user and sets anyone's allowance. Its
+    password alone used to open it, signed in or not. Where people sign in,
+    it is also for site admins only; the password stays as a second check."""
+    if _sessions_in_use():
+        user = await get_current_user(request, None)
+        if not user.get("is_site_admin"):
+            raise HTTPException(status_code=403, detail="The admin panel is for site administrators")
+    require_admin_access(admin_password)
+
+
+# Bounds guesses at the panel's password.
+_admin_panel_limit = per_user_or_ip("admin_panel")
+
+
 async def get_spend_admin_user(user: dict = Depends(get_current_user)) -> dict:
     """``get_current_user`` for the /users/me routes that change the spend
     allowance or usage. The allowance is the only cap on LLM spend, so a
@@ -375,7 +400,8 @@ def get_current_user_profile(user: dict = Depends(get_current_user), user_servic
 @router.get("/admin/users", response_model=List[PublicUser])
 def list_all_users(
     user_service: UserService = Depends(get_user_service_dep),
-    _: None = Depends(require_admin_access),
+    _limit: None = _admin_panel_limit,
+    _: None = Depends(require_admin_panel),
 ):
     return user_service.list_users()
 
@@ -385,7 +411,8 @@ def update_user_allowances(
     user_id: str,
     request: AdminUpdateUserRequest,
     user_service: UserService = Depends(get_user_service_dep),
-    _: None = Depends(require_admin_access),
+    _limit: None = _admin_panel_limit,
+    _: None = Depends(require_admin_panel),
 ):
     return user_service.update_user_usage_info(
         user_id,
