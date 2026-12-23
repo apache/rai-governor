@@ -145,3 +145,30 @@ def test_the_list_uses_kept_totals_and_clearing_drops_the_namespace():
     assert [n["namespace"] for n in c.get("/data-store/namespaces").json()["namespaces"]] == [NS]
     assert c.delete(_url(NS)).json()["deletedCount"] == 1
     assert db.calls == [("kept", "asf:akm"), ("drop", "asf:akm", NS)]
+
+
+def test_a_record_edited_by_hand_is_bounded(monkeypatch):
+    """Everyone signed in has a store; unbounded, one person could fill the
+    database a CouchDB document (8 MB) at a time."""
+    import routes
+    monkeypatch.setattr(routes, "DATA_STORE_MAX_EDIT_BYTES", 2000)
+    c = _client()
+    assert c.put(_url("plain", "records", "big"), json={"value": "x" * 1900}).status_code == 200
+    r = c.put(_url("plain", "records", "big"), json={"value": "x" * 2100})
+    assert r.status_code == 413 and "at most 2,000 bytes" in r.json()["detail"]
+    # Metadata counts too, and nesting doesn't hide size.
+    assert c.put(_url("plain", "records", "big"),
+                 json={"value": "ok", "metadata": {"pad": ["y" * 300] * 8}}).status_code == 413
+    assert c.get(_url("plain", "records", "big")).json()["value"] == "x" * 1900
+    # Names are bounded as well: they become the document's id.
+    assert c.put(_url("plain", "records", "k" * 513), json={"value": 1}).status_code == 400
+    assert c.put(_url("n" * 513, "records", "k"), json={"value": 1}).status_code == 400
+    assert c.put(_url("n" * 512, "records", "k" * 512), json={"value": 1}).status_code == 200
+
+
+def test_runs_are_not_held_to_the_hand_edit_bound(monkeypatch):
+    import routes
+    monkeypatch.setattr(routes, "DATA_STORE_MAX_EDIT_BYTES", 10)
+    db = MemoryDBService()
+    get_data_store_service(db).set("asf:akm", "plain", "k", "v" * 5000)
+    assert len(get_data_store_service(db).get("asf:akm", "plain", "k")["value"]) == 5000

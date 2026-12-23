@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import os
 import traceback
 import uuid
 from typing import Optional, Dict, Any, List, Literal, Union
@@ -2149,6 +2150,24 @@ def _store_owner(user: dict, project: Optional[str], write: bool) -> str:
     return data_owner(user, project)
 
 
+# A record edited by hand through these routes. Everyone signed in has a
+# store of their own, so without a bound one person could fill the
+# database at 8 MB (CouchDB's document limit) a request. Runs write through
+# the agent's own proxy and aren't held to this.
+DATA_STORE_MAX_EDIT_BYTES = int(os.getenv("DATA_STORE_MAX_EDIT_BYTES", str(1024 * 1024)))
+DATA_STORE_MAX_NAME_CHARS = 512
+
+
+def _check_edit(namespace: str, key: str, request: "SetRecordRequest") -> None:
+    if len(namespace) > DATA_STORE_MAX_NAME_CHARS or len(key) > DATA_STORE_MAX_NAME_CHARS:
+        raise HTTPException(status_code=400, detail=(
+            f"A namespace or key is at most {DATA_STORE_MAX_NAME_CHARS} characters"))
+    size = len(json.dumps([request.value, request.metadata], default=str))
+    if size > DATA_STORE_MAX_EDIT_BYTES:
+        raise HTTPException(status_code=413, detail=(
+            f"A record edited here is at most {DATA_STORE_MAX_EDIT_BYTES:,} bytes; this is {size:,}"))
+
+
 @router.get("/data-store/namespaces", response_model=NamespaceListResponse)
 async def list_data_store_namespaces(
     db = Depends(get_async_db),
@@ -2238,6 +2257,7 @@ def set_record(
     through AgentDataStoreProxy during execution.
     """
     user_id = _store_owner(user, project, write=True)
+    _check_edit(namespace, key, request)
     doc = store.set(
         user_id=user_id,
         namespace=namespace,
