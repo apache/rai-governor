@@ -42,3 +42,9 @@ export function choicesFor(tier) {
   if (tier === 'curated') return [keep, verify, demote];
   return [keep, demote];
 }
+
+// The URL if it is a web link, else null. Sources and a scan's evidence are
+// written by agents from what they read; only http and https become links.
+export function httpUrl(url) {
+  return typeof url === 'string' && /^https?:\/\//i.test(url.trim()) ? url.trim() : null;
+}

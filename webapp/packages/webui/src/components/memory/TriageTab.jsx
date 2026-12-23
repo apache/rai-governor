@@ -28,6 +28,7 @@ import {
 } from '@mui/material';
 import memoryService from '../../services/memoryService';
 import { EntryBody } from './memoryBits';
+import { httpUrl } from './memoryFormat';
 import {
   KINDS, WRITES_GUIDANCE, isFinding, kindLabel, matchText, patchText, repoOf,
 } from './triageFormat';
@@ -500,7 +501,7 @@ function FindingDetail({ hit, canReview, onDone }) {
           <Typography variant="overline" sx={{ fontSize: '0.65rem', color: 'text.secondary' }}>What the pipeline found</Typography>
           {(ev.matches || []).map((m, i) => (
             <Typography key={i} variant="body2" sx={{ mb: 0.5 }}>
-              {m.url ? <a href={m.url} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>{matchText(m)}</a> : matchText(m)}
+              {httpUrl(m.url) ? <a href={httpUrl(m.url)} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>{matchText(m)}</a> : matchText(m)}
               {m.title && <> · <i>{m.title}</i></>}
               {(m.confidence || m.why) && <span style={{ color: '#71717a' }}> · {m.confidence ? `${m.confidence} confidence` : ''}{m.why ? `${m.confidence ? ', ' : ''}${m.why}` : ''}</span>}
             </Typography>

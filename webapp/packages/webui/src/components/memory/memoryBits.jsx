@@ -1,7 +1,7 @@
 // Small pieces the memory screens share: the trust disc, the meta line, dates.
 import React from 'react';
 import { Box, Chip, Typography } from '@mui/material';
-import { isOverdue, shortDate } from './memoryFormat';
+import { httpUrl, isOverdue, shortDate } from './memoryFormat';
 
 const TIER_FILL = { raw: 0, curated: 50, verified: 100 };
 
@@ -65,7 +65,7 @@ export function EntryBody({ body }) {
 
 // A source is a URL or a note. URLs link out.
 export function SourceLink({ source }) {
-  if (/^https?:\/\//.test(source)) {
+  if (httpUrl(source)) {
     return (
       <a href={source} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all', color: 'inherit' }}>
         {source.replace(/^https?:\/\//, '')}
