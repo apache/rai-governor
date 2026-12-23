@@ -555,3 +555,25 @@ def test_a_redaction_failure_reaches_the_log_providers_as_a_placeholder(monkeypa
     service.log("evt", f"oops {secret}", metadata={"detail": secret})
     assert seen[0]["message"] == "[redaction failed]"
     assert seen[0]["metadata"] == {"detail": "[redaction failed]"}
+
+
+def test_a_runs_inputs_are_redacted_by_name_as_well_as_shape():
+    """An LDAP password looks like nothing in particular: only its name says
+    what it is. It was kept in the run's record and shown on its page."""
+    from services.log_redaction import NAMED_SECRET, redact_inputs
+    out = redact_inputs({
+        "ldapPassword": "correct horse", "smtp_pwd": "x", "apiKey": "abc", "clientSecret": "s", "sourceToken": "t",
+        "githubPat": "p", "pat": "p", "nested": {"list": [{"password": "deep"}]},
+        "outputToken": "ghp_" + "a" * 36, "fixedToken": "(set by a site admin)",
+        # Not secrets.
+        "maxTokens": "32000", "tokenizer": "bpe", "path": "a/b", "pattern": "x", "keyPrefix": "k", "author": "akm",
+        "sourceRepo": "apache/x", "secretCount": 3, "emptyPassword": "",
+    })
+    for k in ("ldapPassword", "smtp_pwd", "apiKey", "clientSecret", "sourceToken", "githubPat", "pat"):
+        assert out[k] == NAMED_SECRET, k
+    assert out["nested"] == {"list": [{"password": NAMED_SECRET}]}
+    assert out["outputToken"] == "[REDACTED:github_token]" and out["fixedToken"] == "(set by a site admin)"
+    assert {k: out[k] for k in ("maxTokens", "tokenizer", "path", "pattern", "keyPrefix", "author", "sourceRepo",
+                                "secretCount", "emptyPassword")} == {
+        "maxTokens": "32000", "tokenizer": "bpe", "path": "a/b", "pattern": "x", "keyPrefix": "k", "author": "akm",
+        "sourceRepo": "apache/x", "secretCount": 3, "emptyPassword": ""}

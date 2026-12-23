@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
+import { prefillText } from './runInputs';
 import { useAgentFlow } from './AgentCreationFlowContextValue';
 import agentService from '../../services/agentService';
 import runService from '../../services/runService';
@@ -386,10 +387,8 @@ const RunsScreen = () => {
           next[key] = JSON.stringify(stored, null, 2);
         } else if (type === 'boolean') {
           next[key] = Boolean(stored);
-        } else if (stored == null) {
-          next[key] = '';
         } else {
-          next[key] = String(stored);
+          next[key] = prefillText(stored);
         }
       }
       setFormData(next);

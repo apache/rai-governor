@@ -226,3 +226,34 @@ def redact_in_place(obj):
     if isinstance(obj, tuple):
         return tuple(redact_in_place(v) for v in obj)
     return obj
+
+
+# Input names that say the value is a secret. Not "tokens" (maxTokens), nor
+# a bare "key": this hides what the person who ran it entered, so only
+# names that leave no doubt.
+_SECRET_INPUT_RE = re.compile(
+    r"(?i:password|passwd|passphrase|pwd|secret|credential|token(?!s|i[sz])|(?:api|access|private)[_-]?key)"
+    r"|(?:^|[_-])(?i:pat)$|[a-z]Pat$")
+NAMED_SECRET = "[REDACTED:secret]"
+
+
+def redact_inputs(inputs):
+    """A run's inputs as its record keeps them: known token shapes redacted
+    (redact_in_place), and any text under a name that says it is a secret. A
+    password has no shape to know it by. Changes ``inputs`` in place."""
+    def named(obj):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if isinstance(v, str):
+                    # Leave one already redacted, or a workload's "(set by
+                    # a site admin)": they say more.
+                    if v and not v.startswith(("[REDACTED:", "(set by ")) and _SECRET_INPUT_RE.search(str(k)):
+                        obj[k] = NAMED_SECRET
+                else:
+                    named(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                named(v)
+    inputs = redact_in_place(inputs)
+    named(inputs)
+    return inputs

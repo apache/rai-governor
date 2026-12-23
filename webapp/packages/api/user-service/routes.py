@@ -872,7 +872,7 @@ async def run_agent_code_stream(
     from services.run_cancel_registry import publish as register_cancel_token
     from services.cancel_token import CancelToken, bind_token, AgentStopped
     from services.agent_executor import execute_in_thread
-    from services.log_redaction import redact_in_place
+    from services.log_redaction import redact_inputs
     from services import run_admission
 
     _registry = get_run_registry()
@@ -884,7 +884,7 @@ async def run_agent_code_stream(
         agent_id=request.agent_id,
         # Stored and shown to the project's members: tokens redacted, as
         # /rest/{name}/start does. The run itself gets the inputs as sent.
-        input_dict=redact_in_place(copy.deepcopy(request.input_dict)),
+        input_dict=redact_inputs(copy.deepcopy(request.input_dict)),
         project=project,
         queued=_queue,
     )
@@ -1932,7 +1932,7 @@ async def start_deployment_run(
     workload's admin-set inputs). ``secrets`` are values to scrub from all
     the run shows: its trace, result, error and ops log."""
     from services.agent_trace import scrub, secret_variants
-    from services.log_redaction import redact_in_place
+    from services.log_redaction import redact_inputs
     from services.run_registry import get_run_registry
     from services import run_admission
 
@@ -1974,9 +1974,11 @@ async def start_deployment_run(
         # observability_service already use -- it matches on token SHAPE
         # (github_pat_, sk-ant-, AKIA..., JWT triplets, secret-shaped k=v)
         # rather than on key name, so it catches a credential wherever it sits.
+        # redact_inputs() adds inputs named for a secret: a password has no
+        # shape.
         # copy.deepcopy first: the function mutates dicts in place, and the
         # agent below needs the unredacted inputs.
-        input_dict=redact_in_place(copy.deepcopy(
+        input_dict=redact_inputs(copy.deepcopy(
             stored_inputs if stored_inputs is not None else input_dict)),
     )
     if queue:

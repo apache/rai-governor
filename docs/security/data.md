@@ -15,7 +15,7 @@ Three levels:
 | Session ids | `gofannon_sid` cookie | Secret | Stored only as a SHA-256 |
 | Service credentials | Environment (see [Secrets](#secrets)) | Secret | |
 | Agent code, config and env vars | CouchDB `agents`, `deployments` | Restricted | Agent env vars are plaintext and documented as not for secrets |
-| Run inputs, outputs and traces | CouchDB `gofannon_runs` | Restricted | Inputs are stored with tokens redacted; trace lines (`print`, logging, errors) go through `redact()` |
+| Run inputs, outputs and traces | CouchDB `gofannon_runs` | Restricted | Inputs are stored with tokens redacted, and anything under a name like `password`, `secret` or `token`; trace lines (`print`, logging, errors) go through `redact()` |
 | Agent data store | CouchDB `agent_data_store` | Restricted | Per user (or project) and namespace |
 | Memory entries | S3 (SeaweedFS in production), `memory/` in the bucket; index in CouchDB `memory_index`, `memory_reviews`, `memory_usage` | Restricted | Per domain (see below); written by agents' runs and by reviewers |
 | Profile and usage | CouchDB `users` | Restricted | Name, email, spend. A user reads their own; only admins change the allowance and usage |

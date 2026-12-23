@@ -607,3 +607,33 @@ def test_secrets_are_text_and_publishing_cannot_keep_one(env):
     _as(ADMIN)
     assert c.post("/workloads/admin", json={**MAIL, "secretInputs": ["maxTokens"]}).status_code == 400
     assert c.post("/workloads/admin", json={**MAIL, "keepSecrets": ["other"]}).status_code == 400
+
+
+@pytest.mark.parametrize("url, body", [
+    ("/rest/asvs_orchestrate/start?project=whimsy", lambda i: i),
+    ("/agents/run-code/stream", lambda i: {"code": CODE, "inputDict": i, "tools": {}, "gofannonAgents": [],
+                                         "project": "whimsy"}),
+])
+def test_a_password_typed_into_a_run_is_not_in_its_record(env, url, body):
+    """The agent gets it; the record, which a project's PMC and every site
+    admin can open, says only that there was one."""
+    db, reg, c = env
+    _as({**ADMIN, "workspaces": _ws(("whimsy", "member"))})
+    code = CODE.replace('return {"saw": input_dict}', 'return {"length": len(input_dict["ldapPassword"])}')
+    db.save("agents", "a1", {**db.get("agents", "a1"), "code": code})
+    b = body({"ldapPassword": "hunter2-typed", "sourceRepo": "apache/x"})
+    if "code" in b:
+        b["code"] = code
+    r = c.post(url, json=b)
+    assert r.status_code in (200, 202), r.text
+    run_id = r.json()["runId"] if url.startswith("/rest") else next(
+        json.loads(line[5:])["runId"] for line in r.text.splitlines() if line.startswith("data:") and "runId" in line)
+    rec = _wait(reg, run_id)
+    assert rec.status == "success", rec.error
+    assert rec.result == {"length": len("hunter2-typed")}
+    for other in (ROOT2, PMC):
+        _as(other)
+        page = c.get(f"/runs/{rec.run_id}")
+        assert page.status_code == 200 and "hunter2" not in page.text
+    assert page.json()["inputDict"] == {"ldapPassword": "[REDACTED:secret]", "sourceRepo": "apache/x"}
+    assert "hunter2" not in json.dumps(db.get("gofannon_runs", rec.run_id), default=str)
