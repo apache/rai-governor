@@ -81,6 +81,8 @@ LIMITS = {
     "memory_recall": _env_limit("memory_recall", "30/minute"),
     # Writing, reviewing and triaging memory entries.
     "memory_write": _env_limit("memory_write", "60/minute"),
+    # Approving, skipping and editing proposals; one request may post 50.
+    "proposal_write": _env_limit("proposal_write", "60/minute"),
     "data_store_write": _env_limit("data_store_write", "120/minute"),
     "pipeline_import": _env_limit("pipeline_import", "60/hour"),
     # Questions about a run (Discuss this run): each is a model call.

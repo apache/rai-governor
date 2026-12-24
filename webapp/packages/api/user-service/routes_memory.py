@@ -35,6 +35,7 @@ from services.memory.service import (
     human_author,
 )
 from services.memory.triage import MAX_GUIDANCE_CHARS, Kind, Triage
+from services.proposal_service import waiting_counts
 from services.rate_limit import per_user
 
 router = APIRouter(prefix="/memory", tags=["memory"])
@@ -219,10 +220,13 @@ async def domains(
         # index finds them and counts them all.
         counted = await service.counts_by_domain()
         projects |= {d for d in counted if access.project_of(d)}
+        waiting = await asyncio.to_thread(waiting_counts, db)
+        projects |= {d for d in waiting if access.project_of(d)}
     names += sorted(p for p in projects if access.project_of(p))
     if not user.get("is_site_admin"):
         # A domain at a time, all at once rather than in turn.
         counted = dict(zip(names, await asyncio.gather(*(service.counts(n) for n in names))))
+        waiting = await asyncio.to_thread(waiting_counts, db, sorted(projects))
     none = {"entries": 0, "raw": 0, "due": 0, "review": 0}
     out = []
     for name in names:
@@ -233,6 +237,8 @@ async def domains(
             "canWrite": can,
             "canReview": can,
             **counted.get(name, none),
+            # Actions its runs propose on GitHub, waiting on Findings too.
+            "proposals": waiting.get(name, 0),
         })
     any_can = any(d["canWrite"] for d in out)
     return {

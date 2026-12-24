@@ -104,6 +104,7 @@ The app limits sign-in, client log events and the routes that start work or writ
 | Memory search | 120/minute | User | `RATE_LIMIT_MEMORY_SEARCH` |
 | Memory recall | 30/minute | User | `RATE_LIMIT_MEMORY_RECALL` |
 | Memory writes, reviews and triage decisions | 60/minute | User | `RATE_LIMIT_MEMORY_WRITE` |
+| Approving, skipping and editing proposals (one request posts at most 50) | 60/minute | User | `RATE_LIMIT_PROPOSAL_WRITE` |
 | Data-store writes and deletes | 120/minute | User | `RATE_LIMIT_DATA_STORE_WRITE` |
 | Pipeline import | 60/hour | User | `RATE_LIMIT_PIPELINE_IMPORT` |
 | Questions about a run (Discuss this run) | 120/hour | User | `RATE_LIMIT_RUN_DISCUSS` |

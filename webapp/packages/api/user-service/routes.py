@@ -2313,3 +2313,7 @@ router.include_router(_pipelines_router)
 from routes_workloads import router as _workloads_router  # noqa: E402
 
 router.include_router(_workloads_router)
+
+from routes_proposals import router as _proposals_router  # noqa: E402
+
+router.include_router(_proposals_router)

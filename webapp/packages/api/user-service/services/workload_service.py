@@ -271,6 +271,35 @@ def published_for(w: Workload, project: str) -> bool:
     return w.enabled and ("*" in w.projects or project in w.projects)
 
 
+# Fixed inputs holding the GitHub tokens that approved proposals are posted
+# with (services.proposal_service): "postingToken:owner/name" for one
+# repository, "postingToken" for any without its own. They can write, so no
+# run is given one and members aren't told of them.
+POSTING_TOKEN = "postingToken"
+
+
+def is_posting_token(name: str) -> bool:
+    return name == POSTING_TOKEN or name.startswith(f"{POSTING_TOKEN}:")
+
+
+def posting_token(w: Workload, repo: str) -> str:
+    """The token to post to a repository with, or "". GitHub's repository
+    names ignore case."""
+    mine = f"{POSTING_TOKEN}:{repo}".lower()
+    for k, v in w.fixed_inputs.items():
+        if k.lower() == mine and isinstance(v, str) and v.strip():
+            return v.strip()
+    v = w.fixed_inputs.get(POSTING_TOKEN)
+    return v.strip() if isinstance(v, str) else ""
+
+
+def repo_allowed(w: Workload, project: str, repo: str) -> bool:
+    """Whether a repository is the project's, for this workload: on the
+    admin's list for the project if there is one, else by the naming rule."""
+    listed = w.repositories.get(project)
+    return (repo in listed) if listed else bool(repository_rule(project).match(repo))
+
+
 def repository_rule(project: str) -> re.Pattern:
     """A project's repositories by ASF naming: apache/<project> and
     apache/<project>-<anything>."""
@@ -301,7 +330,7 @@ def public_view(w: Workload, project: str, project_defaults: Optional[Dict[str, 
         "name": w.name,
         "description": w.description,
         "inputs": inputs,
-        "fixedInputNames": sorted(w.fixed_inputs),
+        "fixedInputNames": sorted(k for k in w.fixed_inputs if not is_posting_token(k)),
         "produces": w.produces,
         "memoryNote": w.memory_domain_note,
         "typicalDuration": w.typical_duration,
@@ -364,10 +393,8 @@ def check_value(w: Workload, i, project: str, v: Any) -> str:
         if v not in i.choices:
             raise HTTPException(status_code=400, detail=f"{i.label} must be one of {', '.join(i.choices)}")
     elif i.kind == "repository":
-        listed = w.repositories.get(project)
         # An admin's list is the whole rule; without one, the naming rule.
-        ok = (v in listed) if listed else bool(repository_rule(project).match(v))
-        if not ok:
+        if not repo_allowed(w, project, v):
             raise HTTPException(status_code=403, detail=f"{v} is not one of {project}'s repositories")
     elif i.pattern:
         if not re.fullmatch(i.pattern, v):
@@ -403,7 +430,8 @@ def resolve_inputs(w: Workload, project: str, given: Dict[str, Any],
                 raise HTTPException(status_code=400, detail=f"{i.label} is required")
             continue
         out[i.name] = check_value(w, i, project, v)
-    run_inputs = {**out, **w.fixed_inputs}
+    fixed = {k: v for k, v in w.fixed_inputs.items() if not is_posting_token(k)}
+    run_inputs = {**out, **fixed}
     # (The run scrubs the fixed values from what it shows: secret_values.)
-    stored = {**out, **{k: FIXED_PLACEHOLDER for k in w.fixed_inputs}}
+    stored = {**out, **{k: FIXED_PLACEHOLDER for k in fixed}}
     return run_inputs, stored

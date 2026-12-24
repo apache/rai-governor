@@ -12,6 +12,7 @@ Three levels:
 |---|---|---|---|
 | Saved LLM API keys | CouchDB `users`, `apiKeys` | Secret | Stored in plaintext. Sent back to the browser masked to the last four characters |
 | Workload fixed inputs (tokens a site admin sets) | CouchDB `workloads` | Secret | Those that are secrets (named for a password, token or key, or marked as one when publishing) are never sent back once saved, to site admins either: they can be replaced, not read. Only site admins see the rest. Stored in plaintext, and anyone who can change the agent's code can have it give away what it is handed. A run stores a placeholder in their place and scrubs their values from what it shows |
+| GitHub tokens for posting approved proposals (`postingToken…`) | CouchDB `workloads`, fixed inputs | Secret | One per repository. Set by a site admin, never sent back, and never given to a run ([proposals](../proposals.md)) |
 | Session ids | `gofannon_sid` cookie | Secret | Stored only as a SHA-256 |
 | Service credentials | Environment (see [Secrets](#secrets)) | Secret | |
 | Agent code, config and env vars | CouchDB `agents`, `deployments` | Restricted | Agent env vars are plaintext and documented as not for secrets |
@@ -21,6 +22,7 @@ Three levels:
 | Profile and usage | CouchDB `users` | Restricted | Name, email, spend. A user reads their own; only admins change the allowance and usage |
 | Chat sessions | CouchDB `sessions` | Restricted | Owner only |
 | Workers, workload catalogue | CouchDB `gofannon_workers`, `project_workloads` | Internal | |
+| Proposals (drafted GitHub comments, labels and the like) | CouchDB `proposals` | Restricted | The project's PMC reads and decides them. Whoever may see a run may read what that run proposed |
 | Workload schedules | CouchDB `workload_schedules`, `workload_schedule_firings` | Internal | Cadence and inputs set by a project's PMC; members of the project see them. Fixed inputs are not stored here |
 | Logs | stdout, or CloudWatch/GCP when configured | Internal | Passed through `redact()`; no session cookies, authorization headers, admin panel password, or any header named for a password, secret, token, key or credential. Text that `redact()` fails on is replaced with `[redaction failed]`, never passed through; the first failure is logged, later ones counted |
 
@@ -42,6 +44,7 @@ Three levels:
 | API → SeaweedFS (S3) | `S3_ENDPOINT_URL`, `http://seaweedfs:8333` on the bridge | `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` | Memory entries and blobs |
 | API → LLM providers | llm.apache.org (llmao), Bedrock, OpenAI, Anthropic, others the user configures | Provider key or token; Anthropic through workload identity (below) | Prompts and responses |
 | API → GitHub | api.github.com | The importing user's token, if given; used once and not stored | Pipeline files |
+| API → GitHub | api.github.com | The workload's posting token for the repository | Proposals someone on the PMC approved, on the project's repositories only (`services/github_writer.py`) |
 | API → identity providers | oauth.apache.org, LDAP (`ldaps://ldap-eu.apache.org`), GitHub, Google, Microsoft | OAuth client config in `auth.yaml` | Sign-in and memberships |
 | API → MCP servers | URL an author gives | Optional bearer token, sent only over https or to localhost | Tool listings and calls |
 | API → any URL (`/specs/fetch`) | URL an author gives | None | An OpenAPI spec |

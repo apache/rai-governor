@@ -792,6 +792,7 @@ class RunRegistry:
         schema_warnings: Optional[List[str]] = None,
         ops_log: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
+        self._record_proposals(record, status, result)
         if self._finish(record, status=status, result=result, error=error,
                         schema_warnings=schema_warnings, ops_log=ops_log):
             # Persist final state including events. This is the big write;
@@ -803,9 +804,33 @@ class RunRegistry:
         """mark_complete for code on the event loop: subscribers are told on
         the loop (their queues aren't thread-safe), and the database write,
         which blocks, runs on a thread."""
+        if self._has_proposals(record, kwargs.get("status"), kwargs.get("result")):
+            # Off the loop: these are database writes.
+            await asyncio.to_thread(self._record_proposals, record, kwargs.get("status"), kwargs.get("result"))
         if self._finish(record, **kwargs):
             await asyncio.to_thread(self._persist, record, True)
             record._persisted_complete = True
+
+    @staticmethod
+    def _has_proposals(record: RunRecord, status: Optional[str], result: Any) -> bool:
+        return bool(status == "success" and not record._persisted_complete and record.project and record.workload_id
+                    and isinstance(result, dict) and isinstance(result.get("proposals"), list))
+
+    def _record_proposals(self, record: RunRecord, status: Optional[str], result: Any) -> None:
+        """Keep what a successful workload run proposes for its project's
+        PMC to decide (services/proposal_service.py), however the run was
+        started. Before the run shows as finished, so they are there when
+        someone follows it; never fails the run."""
+        if not self._has_proposals(record, status, result):
+            return
+        try:
+            from services import proposal_service
+            db = self._get_db()
+            if db is not None:
+                counts = proposal_service.record_from_run(db, record, result)
+                print(f"[run_registry] proposals of {record.run_id}: {counts}", flush=True)
+        except Exception as e:
+            print(f"[run_registry] proposals of {record.run_id} not recorded: {type(e).__name__}: {e}", flush=True)
 
     def _finish(
         self,

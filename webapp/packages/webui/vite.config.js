@@ -15,7 +15,7 @@ export default defineConfig({
       // in front of it, so we proxy here to keep the SPA same-origin.
       // Keep this list in sync with nginx.conf when new top-level routers
       // are mounted.
-      '^/(auth|admin|agents|chat|data-store|demos|deployments|echo|health|log|mcp|memory|pipelines|providers|rest|runs|sessions|specs|users|workloads)(/|$|\\?)': {
+      '^/(auth|admin|agents|chat|data-store|demos|deployments|echo|health|log|mcp|memory|pipelines|proposals|providers|rest|runs|sessions|specs|users|workloads)(/|$|\\?)': {
         target: 'http://localhost:8000',
         changeOrigin: true,
         // A reload of a page whose path is also an API path (/agents,

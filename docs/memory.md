@@ -39,7 +39,7 @@ A domain you can't read answers 404, as one that doesn't exist does. A `dom-` na
 
 Memory is two places in the top bar, both for the project the space switcher shows.
 
-**Findings** is where scan findings and proposed guidance get a decision. A run's own page shows the same list for that run, under its report.
+**Findings** is where scan findings and proposed guidance get a decision. A run's own page shows the same list for that run, under its report. What runs propose doing on GitHub is above it, when there is any ([proposals.md](proposals.md)).
 
 - **To decide** and **Decided** are always there. **With a suggestion**, **Proposed guidance**, **Later** and **Files not found** show only when they hold something. Each list is paged. Select this page, or all of a list, to decide many at once.
 - **Valid** is one click. **Not an issue** asks whether the scan got it wrong or it works as intended, and why; tick the box to also give the reason to every later scan of the repo as guidance. **Duplicate** asks what it duplicates. **More options** has the rest: a reference for where a valid finding was filed, the guidance's own text and which scanners get it, and holding a decision out from scans for evaluation. What is stored is unchanged: `valid`, `duplicate`, `fp_wrong`, `fp_context` or `by_design`.
