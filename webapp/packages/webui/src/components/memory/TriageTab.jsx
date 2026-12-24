@@ -1,10 +1,11 @@
 // Triage: a person decides on each finding a scan run wrote (scans that
-// remember). Each decision is one of five dispositions; "needs context"
-// and "by design" also write guidance every later scan of the repo is
-// given. Proposals from the pipeline wait here for Accept or Reject, and
-// the repo's guidance digest for a person to accept each new version.
+// remember): Valid, Not an issue, Duplicate, or Later to set it aside.
+// Not an issue can also write guidance every later scan of the repo is
+// given. Proposed guidance from the pipeline waits here for Accept or
+// Reject, and a new version of the repo's guidance digest for a person
+// to accept.
 //
-// A suggestion only fills the form in: nothing is decided until it is
+// A suggestion only fills the choice in: nothing is decided until it is
 // recorded. Later sets findings aside without deciding them. Keys, with the
 // list focused: j and k move, x ticks.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -33,12 +34,14 @@ import {
   KINDS, WRITES_GUIDANCE, isFinding, kindLabel, matchText, patchText, repoOf,
 } from './triageFormat';
 
+// Two lists everyone uses, and four narrower ones that show only when
+// they hold something.
 const FILTERS = [
-  { key: 'needs', label: 'Needs a decision' },
-  { key: 'suggested', label: 'Has a suggestion' },
+  { key: 'needs', label: 'To decide', main: true },
+  { key: 'decided', label: 'Decided', main: true },
+  { key: 'suggested', label: 'With a suggestion' },
+  { key: 'proposals', label: 'Proposed guidance' },
   { key: 'later', label: 'Later' },
-  { key: 'proposals', label: 'Proposals' },
-  { key: 'decided', label: 'Decided' },
   { key: 'unlocated', label: 'Files not found' },
 ];
 
@@ -269,15 +272,15 @@ function FindingRow({ hit, run, selected, onClick, checked, onCheck }) {
   );
 }
 
-// The guidance part of the form: the text later scans are given, its
-// scope, and Always use.
+// The extras of guidance: its own text when it should say more than the
+// reason, which scanners get it, and Always use.
 function GuidanceFields({ g, setG, count }) {
   return (
-    <Box sx={{ pl: 4, display: 'flex', flexDirection: 'column', gap: 1 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
       <TextField
-        multiline minRows={3} size="small" label={`Guidance for later scans (optional)${count > 1 ? `, one entry citing all ${count}` : ''}`}
+        multiline minRows={2} size="small" label={`Guidance text (optional)${count > 1 ? `, one entry citing all ${count}` : ''}`}
         value={g.text} onChange={(e) => setG({ ...g, text: e.target.value })}
-        helperText="Later scans are told of the decision either way; guidance says more. A draft is offered where the pipeline has one; edit freely."
+        helperText="Left empty, the guidance is your reason. A draft is offered where the scan has one; edit freely."
       />
       <RadioGroup row value={g.scope} onChange={(e) => setG({ ...g, scope: e.target.value })} aria-label="Guidance scope">
         <FormControlLabel value="all" control={<Radio size="small" />} label={<Typography variant="body2">This repo, all scanners</Typography>} />
@@ -292,27 +295,49 @@ function GuidanceFields({ g, setG, count }) {
   );
 }
 
-function DispositionForm({ hits, suggestion, onDone, batch }) {
+const NOT_AN_ISSUE = ['fp_wrong', 'fp_context', 'by_design'];
+const choiceSx = (on) => ({
+  textTransform: 'none', minHeight: 40,
+  ...(on ? { bgcolor: '#18181b', color: '#fff', borderColor: '#18181b', '&:hover': { bgcolor: '#27272a', borderColor: '#27272a' } }
+    : { color: '#18181b', borderColor: '#a1a1aa', bgcolor: '#fff' }),
+});
+
+// One decision, for one finding or for several. Valid is one click. Not
+// an issue asks which kind and why; Duplicate asks of what. What is stored
+// is one of the five dispositions, as before: "the scan got it wrong" is
+// fp_wrong, or fp_context when the reason also goes to scans as guidance;
+// "it works as we intend" is by_design. A suggestion from the scan opens
+// its choice filled in, and nothing is decided until it is recorded.
+function DispositionForm({ hits, suggestion, onDone, batch, later }) {
   const one = hits[0];
-  const [kind, setKind] = useState(suggestion?.kind || '');
-  const [why, setWhy] = useState(suggestion?.why || '');
+  const s = suggestion || {};
+  const [mode, setMode] = useState(NOT_AN_ISSUE.includes(s.kind) ? 'not' : s.kind === 'duplicate' ? 'duplicate' : null);
+  const [intended, setIntended] = useState(s.kind === 'by_design');
+  // The reason for Not an issue, and the note for Valid or Duplicate: a
+  // suggestion's reason belongs to the choice it was made for.
+  const [why, setWhy] = useState(NOT_AN_ISSUE.includes(s.kind) ? s.why || '' : '');
+  const [note, setNote] = useState(NOT_AN_ISSUE.includes(s.kind) ? '' : s.why || '');
+  const [tell, setTell] = useState(s.kind === 'fp_context' || (s.kind === 'by_design' && Boolean(s.guidance)));
   // Kept from scans so Touchstone can tell learning from obeying the list.
   const [holdout, setHoldout] = useState(false);
-  const [dup, setDup] = useState(suggestion?.duplicate_of || '');
+  const [dup, setDup] = useState(s.duplicate_of || '');
   const [filed, setFiled] = useState('');
-  const [g, setG] = useState({ text: suggestion?.guidance || '', scope: suggestion?.scope || 'all', always: false });
+  const [g, setG] = useState({ text: s.guidance || '', scope: s.scope || 'all', always: false });
+  const [more, setMore] = useState(!NOT_AN_ISSUE.includes(s.kind) && Boolean(s.why));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  // The reason and the guidance are optional; a duplicate names what it duplicates.
-  const withGuidance = !holdout && WRITES_GUIDANCE.includes(kind) && Boolean(g.text.trim());
-  const ready = kind && (kind !== 'duplicate' || dup.trim());
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const notKind = intended ? 'by_design' : tell ? 'fp_context' : 'fp_wrong';
+  const guidanceText = g.text.trim() || why.trim();
+  const withGuidance = mode === 'not' && tell && !holdout && Boolean(guidanceText);
+  const n = hits.length;
+
+  const record = async (kind) => {
     setBusy(true);
     setError(null);
-    const d = { kind, why, duplicateOf: kind === 'duplicate' ? dup : undefined, filedAs: kind === 'valid' ? filed : undefined,
-      guidance: withGuidance ? { text: g.text, scope: g.scope, always: g.always } : undefined, holdout };
+    const d = { kind, why: NOT_AN_ISSUE.includes(kind) ? why : note, duplicateOf: kind === 'duplicate' ? dup : undefined, filedAs: kind === 'valid' ? filed : undefined,
+      guidance: kind !== 'valid' && kind !== 'duplicate' && withGuidance ? { text: guidanceText, scope: g.scope, always: g.always } : undefined,
+      holdout };
     try {
       const out = batch ? await memoryService.disposeBatch(hits.map((h) => h.id), d) : await memoryService.dispose(one.id, d);
       onDone(out);
@@ -322,57 +347,101 @@ function DispositionForm({ hits, suggestion, onDone, batch }) {
       setBusy(false);
     }
   };
+  const submit = (e) => {
+    e.preventDefault();
+    if (mode === 'not') record(notKind);
+    else if (mode === 'duplicate' && dup.trim()) record('duplicate');
+  };
+  const pick = (next) => setMode(mode === next ? null : next);
 
   return (
-    <Box component="form" onSubmit={submit} aria-label={batch ? `Decide on ${hits.length} findings` : 'Decide on this finding'}
-      sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-      <Typography variant="subtitle2">{batch ? `One disposition for all ${hits.length}` : 'Disposition'}</Typography>
-      <RadioGroup value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Disposition">
-        {KINDS.map((k) => (
-          <Box key={k.kind}>
-            <Tooltip title={k.effect} placement="left" describeChild>
-              <FormControlLabel
-                value={k.kind} control={<Radio size="small" />}
-                label={<Typography variant="body2"><b>{k.label}</b>: {k.hint}</Typography>}
-              />
-            </Tooltip>
-            {kind === k.kind && k.kind === 'duplicate' && (
-              <TextField size="small" label="Duplicate of (finding, issue or PR)" value={dup}
-                onChange={(e) => setDup(e.target.value)} sx={{ ml: 4, maxWidth: 420 }} />
-            )}
-            {kind === k.kind && k.kind === 'valid' && (
-              <TextField size="small" label="Filed as (optional): private issue or advisory" value={filed}
-                onChange={(e) => setFiled(e.target.value)} sx={{ ml: 4, maxWidth: 420 }} />
-            )}
-            {kind === k.kind && WRITES_GUIDANCE.includes(k.kind) && !holdout && (
-              <GuidanceFields g={g} setG={setG} count={hits.length} />
-            )}
-          </Box>
-        ))}
-      </RadioGroup>
-      <TextField size="small" label="Why (optional, recorded with the decision)" value={why} onChange={(e) => setWhy(e.target.value)} />
-      <Tooltip placement="left" describeChild
-        title="For evaluating scans: later scans aren't told of this decision, so Touchstone can see whether they find it again on their own. It counts as told after three later scans find it.">
-      <FormControlLabel
-        control={<Checkbox size="small" checked={holdout} onChange={(e) => setHoldout(e.target.checked)} />}
-        label={(
-          <Typography variant="body2">
-            Hold out from scans (evaluation): recorded here as usual, but later scans aren't told, and it writes no guidance
-          </Typography>
-        )}
-      />
-      </Tooltip>
-      {suggestion?.kind && (
-        <Typography variant="caption" color="text.secondary">
-          A suggestion is only a starting point: nothing is decided until you record it.
-        </Typography>
+    <Box component="form" onSubmit={submit} aria-label={batch ? `Decide on ${n} findings` : 'Decide on this finding'}
+      sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+      {s.kind && (
+        <Alert severity="info" icon={false} sx={{ py: 0.5 }}>
+          <b>The scan suggests: {kindLabel(s.kind)}{s.duplicate_of ? ` of ${s.duplicate_of}` : ''}.</b>{s.why ? ` ${s.why}` : ''}
+          {' '}It is only a starting point: nothing is decided until you record it.
+        </Alert>
       )}
-      <Box>
-        <Button type="submit" variant="contained" disabled={busy || !ready} sx={darkBtn}>
-          {busy ? <CircularProgress size={16} color="inherit" />
-            : `Record${batch ? ` for ${hits.length}` : ''}${withGuidance ? ' + guidance' : ''}`}
+      {batch && <Typography variant="subtitle2">One decision for all {n}</Typography>}
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }} role="group" aria-label="Decision">
+        <Tooltip title={KINDS[0].effect} describeChild>
+          <span>
+            <Button variant="outlined" disabled={busy} onClick={() => record('valid')} sx={choiceSx(false)}>
+              {batch ? `Valid (${n})` : 'Valid'}
+            </Button>
+          </span>
+        </Tooltip>
+        <Tooltip title="Wrong, or real but intended. It is recorded, and later scans are told not to report it again." describeChild>
+          <Button variant="outlined" aria-pressed={mode === 'not'} onClick={() => pick('not')} sx={choiceSx(mode === 'not')}>Not an issue</Button>
+        </Tooltip>
+        <Tooltip title={KINDS[1].effect} describeChild>
+          <Button variant="outlined" aria-pressed={mode === 'duplicate'} onClick={() => pick('duplicate')} sx={choiceSx(mode === 'duplicate')}>Duplicate</Button>
+        </Tooltip>
+        {later}
+        <Button size="small" aria-expanded={more} onClick={() => setMore(!more)} sx={{ textTransform: 'none', ml: 'auto', color: '#3f3f46' }}>
+          {more ? 'Fewer options' : 'More options'}
         </Button>
       </Box>
+
+      {mode === 'not' && (
+        <>
+          <RadioGroup row value={intended ? 'intended' : 'wrong'} onChange={(e) => setIntended(e.target.value === 'intended')} aria-label="How it is not an issue">
+            <Tooltip title={KINDS[2].effect} describeChild>
+              <FormControlLabel value="wrong" control={<Radio size="small" />} label={<Typography variant="body2">The scan got it wrong</Typography>} />
+            </Tooltip>
+            <Tooltip title={KINDS[4].effect} describeChild>
+              <FormControlLabel value="intended" control={<Radio size="small" />} label={<Typography variant="body2">It works as we intend, or we accept the risk</Typography>} />
+            </Tooltip>
+          </RadioGroup>
+          <TextField size="small" multiline minRows={2} label="Why (optional, recorded with the decision)" value={why} onChange={(e) => setWhy(e.target.value)} />
+          {!holdout && (
+            <FormControlLabel
+              control={<Checkbox size="small" checked={tell} onChange={(e) => setTell(e.target.checked)} />}
+              label={(
+                <Typography variant="body2">
+                  Also give this to every later scan of the repo as guidance. Scans are told of the decision either way.
+                </Typography>
+              )}
+            />
+          )}
+        </>
+      )}
+      {mode === 'duplicate' && (
+        <TextField size="small" label="Duplicate of (finding, issue or PR)" value={dup}
+          onChange={(e) => setDup(e.target.value)} sx={{ maxWidth: 420 }} />
+      )}
+      {more && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, borderTop: '1px solid #f4f4f5', pt: 1.25 }}>
+          {mode !== 'not' && (
+            <TextField size="small" label="Why (optional, recorded with the decision)" value={note} onChange={(e) => setNote(e.target.value)} />
+          )}
+          {mode === null && (
+            <TextField size="small" label="Filed as (optional, for Valid): private issue or advisory" value={filed}
+              onChange={(e) => setFiled(e.target.value)} sx={{ maxWidth: 420 }} />
+          )}
+          {mode === 'not' && tell && !holdout && <GuidanceFields g={g} setG={setG} count={n} />}
+          <Tooltip placement="left" describeChild
+            title="For evaluating scans: later scans aren't told of this decision, so Touchstone can see whether they find it again on their own. It counts as told after three later scans find it.">
+            <FormControlLabel
+              control={<Checkbox size="small" checked={holdout} onChange={(e) => setHoldout(e.target.checked)} />}
+              label={(
+                <Typography variant="body2">
+                  Hold out from scans (evaluation): recorded here as usual, but later scans aren't told, and it writes no guidance
+                </Typography>
+              )}
+            />
+          </Tooltip>
+        </Box>
+      )}
+      {mode !== null && (
+        <Box>
+          <Button type="submit" variant="contained" disabled={busy || (mode === 'duplicate' && !dup.trim())} sx={darkBtn}>
+            {busy ? <CircularProgress size={16} color="inherit" />
+              : `Record${batch ? ` for ${n}` : ''}${withGuidance ? ' + guidance' : ''}`}
+          </Button>
+        </Box>
+      )}
       {error && <Alert severity="error">{error}</Alert>}
     </Box>
   );
@@ -423,23 +492,23 @@ export function LaterButton({ hits, onDone }) {
   const what = `${n} ${n === 1 ? 'finding' : 'findings'}`;
   return (
     <Tooltip title={back
-      ? 'Back to Needs a decision.'
+      ? 'Back to To decide.'
       : 'Set aside to come back to. Not a decision: nothing is recorded as decided, and later scans and Touchstone still see it as undecided.'}>
       <span>
-        <Button size="small" variant="outlined" disabled={busy || n === 0} sx={{ textTransform: 'none' }}
+        <Button variant="outlined" disabled={busy || n === 0} sx={{ textTransform: 'none', minHeight: 40, color: '#18181b', borderColor: '#a1a1aa', bgcolor: '#fff' }}
           onClick={async () => {
             setBusy(true);
             try {
               const out = await memoryService.later(hits.map((h) => h.id), !back);
               const m = out.applied.length;
               onDone({ ...out, batch: `later-${Date.now()}`,
-                message: back ? `Moved ${m} back to Needs a decision` : `Put ${m} in Later` });
+                message: back ? `Moved ${m} back to To decide` : `Put ${m} in Later` });
             } catch (e) {
               onDone({ applied: [], skipped: [], batch: `later-${Date.now()}`, message: e.message });
             }
             setBusy(false);
           }}>
-          {back ? `Back to Needs${n > 1 ? ` (${n})` : ''}` : `Later${n > 1 ? ` (${what})` : ''}`}
+          {back ? `Back to To decide${n > 1 ? ` (${n})` : ''}` : `Later${n > 1 ? ` (${what})` : ''}`}
         </Button>
       </span>
     </Tooltip>
@@ -487,10 +556,7 @@ function FindingDetail({ hit, canReview, onDone }) {
   const d = hit.decision;
   return (
     <Paper variant="outlined" sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-      <Typography variant="caption" color="text.secondary">
-        <code>{hit.id}</code> · {f.global_id || 'finding'} · {hit.trust_tier}{hit.status ? ` · ${hit.status}` : ''}
-      </Typography>
-      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{hit.title || hit.id}</Typography>
+      <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>{hit.title || hit.id}</Typography>
       {(f.severity || f.file) && (
         <Typography variant="body2" color="text.secondary">
           {f.severity}{f.file && <> · <code>{f.file}</code>{f.commit ? ` @ ${f.commit}` : ''}</>}
@@ -512,7 +578,7 @@ function FindingDetail({ hit, canReview, onDone }) {
         </Box>
       )}
       {entry === null ? <CircularProgress size={18} /> : (
-        <Box sx={{ maxHeight: 220, overflow: 'auto', borderTop: '1px solid #f4f4f5', pt: 1 }}><EntryBody body={entry.body} /></Box>
+        <Box sx={{ maxHeight: 360, overflow: 'auto', borderTop: '1px solid #f4f4f5', pt: 1 }}><EntryBody body={entry.body} /></Box>
       )}
       {d ? (
         <Alert severity="success" icon={false}>
@@ -525,17 +591,19 @@ function FindingDetail({ hit, canReview, onDone }) {
         </Alert>
       ) : canReview && !hit.status ? (
         <>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <LaterButton hits={[hit]} onDone={onDone} />
-            {hit.later && (
-              <Typography variant="caption" color="text.secondary">
-                In Later since {String(hit.later.at || '').slice(0, 10)}{hit.later.by && `, ${hit.later.by.replace(/^human:/, '')}`}
-              </Typography>
-            )}
-          </Box>
-          <DispositionForm key={hit.id} hits={[hit]} suggestion={ev.suggested} onDone={onDone} />
+          {hit.later && (
+            <Typography variant="caption" color="text.secondary">
+              In Later since {String(hit.later.at || '').slice(0, 10)}{hit.later.by && `, ${hit.later.by.replace(/^human:/, '')}`}
+            </Typography>
+          )}
+          <DispositionForm key={hit.id} hits={[hit]} suggestion={ev.suggested} onDone={onDone}
+            later={<LaterButton hits={[hit]} onDone={onDone} />} />
         </>
       ) : null}
+      <Typography variant="caption" sx={{ color: '#71717a' }}>
+        {f.global_id || 'finding'} · <RouterLink to={`/memories/entries/${encodeURIComponent(hit.id)}`} style={{ color: 'inherit' }}>{hit.id}</RouterLink>
+        {hit.status ? ` · ${hit.status}` : ''}
+      </Typography>
     </Paper>
   );
 }
@@ -691,7 +759,9 @@ function AddedRule({ rule, ids, sources, canReview, onChanged }) {
   );
 }
 
-export function DigestPanel({ domain, repo, canReview }) {
+// waitingOnly: say nothing unless a new version waits to be accepted (the
+// findings list; Knowledge shows the digest in full).
+export function DigestPanel({ domain, repo, canReview, waitingOnly }) {
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -702,6 +772,7 @@ export function DigestPanel({ domain, repo, canReview }) {
   if (error) return <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>;
   if (!view) return null;
   const { current, draft, diff, pending, cites = {}, sources = {} } = view;
+  if (waitingOnly && !draft) return null;
   return (
     <Paper variant="outlined" sx={{ p: 2, mb: 2 }} component="section" aria-label={`Guidance digest for ${repo}`}>
       <Typography variant="subtitle2">Guidance digest · {repo}</Typography>
@@ -835,8 +906,9 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
   const counts = data.counts || {};
   const repos = data.repos || [];
   const empty = !(counts.needs || counts.proposals || counts.decided);
-  // A run's repos each get their digest; across the domain, the picked one.
-  const digests = repo ? [repo] : (run ? repos : []);
+  // A digest version waiting for a person shows above the list: the picked
+  // repo's, or each repo's when there are only a few.
+  const digests = repo ? [repo] : repos.slice(0, 6);
   const pager = <Pager offset={offset} total={data.total} onChange={(o) => { setOffset(o); setChecked(new Set()); }} />;
 
   return (
@@ -851,19 +923,20 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
             <MenuItem value="">All repos</MenuItem>
             {repos.map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>)}
           </TextField>
-          {!repo && !run && (
-            <Typography variant="caption" color="text.secondary">Pick a repo to see its guidance digest.</Typography>
-          )}
         </Box>
       )}
-      {digests.map((r) => <DigestPanel key={r} domain={domain} repo={r} canReview={canReview} />)}
-      {canReview && run && <ImportDecisions domain={domain} run={run} onDone={async () => { await load(); onReviewed?.(); }} />}
+      {digests.map((r) => <DigestPanel key={r} domain={domain} repo={r} canReview={canReview} waitingOnly />)}
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1.5 }} role="tablist" aria-label="Which findings">
-        {FILTERS.filter((f) => f.key !== 'unlocated' || counts.unlocated > 0).map((f) => (
+        {FILTERS.filter((f) => f.main || counts[f.key] > 0 || filter === f.key).map((f) => (
           <Chip
             key={f.key} role="tab" aria-selected={filter === f.key} clickable
             label={`${f.label} · ${counts[f.key] || 0}`} onClick={() => pick(f.key)}
-            sx={filter === f.key ? { bgcolor: '#18181b', color: '#fff', '&:hover': { bgcolor: '#27272a' } } : { bgcolor: '#fff', border: '1px solid #d4d4d8' }}
+            size={f.main ? 'medium' : 'small'}
+            sx={{
+              ...(filter === f.key ? { bgcolor: '#18181b', color: '#fff', '&:hover': { bgcolor: '#27272a' } }
+                : f.main ? { bgcolor: '#fff', border: '1px solid #a1a1aa' } : { bgcolor: 'transparent', color: '#3f3f46', border: '1px dashed #d4d4d8' }),
+              ...(f.main ? {} : { alignSelf: 'center' }),
+            }}
           />
         ))}
       </Box>
@@ -930,16 +1003,19 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
           <Box>
             {checkedHits.length > 1 ? (
               <Paper variant="outlined" sx={{ p: 2.5 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{checkedHits.length} findings selected</Typography>
-                  <Box sx={{ ml: 'auto' }}><LaterButton hits={checkedHits} onDone={done} /></Box>
-                </Box>
-                <DispositionForm key={checkedHits.map((h) => h.id).join(',')} hits={checkedHits} batch onDone={done} />
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>{checkedHits.length} findings selected</Typography>
+                <DispositionForm key={checkedHits.map((h) => h.id).join(',')} hits={checkedHits} batch onDone={done}
+                  later={<LaterButton hits={checkedHits} onDone={done} />} />
               </Paper>
             ) : current ? (
               <FindingDetail hit={current} canReview={canReview} onDone={done} />
             ) : null}
           </Box>
+        </Box>
+      )}
+      {canReview && run && (
+        <Box sx={{ mt: 2 }}>
+          <ImportDecisions domain={domain} run={run} onDone={async () => { await load(); onReviewed?.(); }} />
         </Box>
       )}
     </Box>

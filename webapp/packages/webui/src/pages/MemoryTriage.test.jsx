@@ -104,14 +104,13 @@ describe('Triage', () => {
   it('is a tab without a run too, over the whole domain, with a repo to pick', async () => {
     page('/memories/tooling?tab=triage');
     expect(await screen.findByRole('tab', { name: /^Triage/ })).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByRole('tab', { name: 'Needs a decision · 3' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'To decide · 3' })).toBeInTheDocument();
     expect(memoryService.triage).toHaveBeenCalledWith('tooling', expect.objectContaining({ view: 'needs', run: null }));
-    expect(screen.getByText('Pick a repo to see its guidance digest.')).toBeInTheDocument();
-    expect(memoryService.digest).not.toHaveBeenCalled();
+    // A digest version waiting to be accepted would show without picking a repo.
+    await waitFor(() => expect(memoryService.digest).toHaveBeenCalledWith('tooling', REPO));
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Repo' }));
     fireEvent.click(await screen.findByRole('option', { name: REPO }));
     await waitFor(() => expect(memoryService.triage).toHaveBeenLastCalledWith('tooling', expect.objectContaining({ repo: REPO, offset: 0 })));
-    await waitFor(() => expect(memoryService.digest).toHaveBeenCalledWith('tooling', REPO));
   });
 
   it('pages a long list', async () => {
@@ -161,7 +160,7 @@ describe('Triage', () => {
     ALL = [F35, finding('mem-t-020', 'Weak session id', { finding: { global_id: 'FINDING-020' } },
       { later: { by: 'human:asf:akm', at: '2026-12-02T18:00:00Z' } }), PROP];
     page(`/memories/tooling?run=${RUN}&tab=triage`);
-    expect(await screen.findByRole('tab', { name: 'Needs a decision · 1' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'To decide · 1' })).toBeInTheDocument();
     memoryService.later.mockResolvedValue({ later: true, applied: ['mem-t-035'], skipped: [] });
     fireEvent.click(await screen.findByRole('button', { name: 'Later' }));
     await waitFor(() => expect(memoryService.later).toHaveBeenCalledWith(['mem-t-035'], true));
@@ -172,17 +171,17 @@ describe('Triage', () => {
     // Still decidable from Later.
     expect(screen.getByRole('form', { name: 'Decide on this finding' })).toBeInTheDocument();
     memoryService.later.mockResolvedValue({ later: false, applied: ['mem-t-020'], skipped: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Needs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to To decide' }));
     await waitFor(() => expect(memoryService.later).toHaveBeenCalledWith(['mem-t-020'], false));
-    expect(await screen.findByText('Moved 1 back to Needs a decision')).toBeInTheDocument();
+    expect(await screen.findByText('Moved 1 back to To decide')).toBeInTheDocument();
     expect(await screen.findByText('body of mem-t-020')).toBeInTheDocument();
   });
 
   it('counts the findings by what they need and shows the pipeline\'s evidence', async () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
-    expect(await screen.findByRole('tab', { name: 'Needs a decision · 3' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Has a suggestion · 1' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Proposals · 1' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'To decide · 3' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'With a suggestion · 1' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Proposed guidance · 1' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Decided · 1' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Files not found · 1' })).toBeInTheDocument();
     await waitFor(() => expect(memoryService.triage).toHaveBeenCalledWith('tooling', expect.objectContaining({ run: RUN, view: 'needs' })));
@@ -191,15 +190,21 @@ describe('Triage', () => {
     expect(within(list).getByText('Patch: disputed')).toBeInTheDocument();
     expect(within(list).getByText('Suggested: false positive, the scanner lacked context')).toBeInTheDocument();
     expect(within(list).getByText('#1657 closed, not planned')).toBeInTheDocument();
-    // The digest panel loads on its own; wait for it.
-    expect(await screen.findByText(/3 decisions so far; the next scan of apache\/tooling-trusted-releases drafts one/)).toBeInTheDocument();
+    // The digest says nothing here until a version waits to be accepted.
+    await waitFor(() => expect(memoryService.digest).toHaveBeenCalledWith('tooling', REPO));
+    expect(screen.queryByText(/Guidance digest/)).not.toBeInTheDocument();
   });
 
   it('a suggestion fills the form in, and nothing is decided until it is recorded', async () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
     const form = await screen.findByRole('form', { name: 'Decide on this finding' });
-    expect(within(form).getByRole('radio', { name: /the scanner lacked context/ })).toBeChecked();
-    expect(within(form).getByLabelText(/Guidance for later scans/)).toHaveValue('PubSub transport is enforced in atr/pubsub.py.');
+    expect(within(form).getByText(/The scan suggests: false positive, the scanner lacked context\./)).toBeInTheDocument();
+    expect(within(form).getByRole('button', { name: 'Not an issue' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(form).getByRole('radio', { name: 'The scan got it wrong' })).toBeChecked();
+    expect(within(form).getByLabelText(/^Why/)).toHaveValue('fixed in #1683');
+    expect(within(form).getByRole('checkbox', { name: /Also give this to every later scan/ })).toBeChecked();
+    fireEvent.click(within(form).getByRole('button', { name: 'More options' }));
+    expect(within(form).getByLabelText(/^Guidance text/)).toHaveValue('PubSub transport is enforced in atr/pubsub.py.');
     expect(memoryService.dispose).not.toHaveBeenCalled();
 
     memoryService.dispose.mockResolvedValue({ batch: 'd-1', kind: 'fp_context', applied: ['mem-t-035'], skipped: [], guidance: ['mem-t-g1'] });
@@ -223,9 +228,12 @@ describe('Triage', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select: PubSub URL not validated' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select: OIDC nonce missing' }));
     const form = await screen.findByRole('form', { name: 'Decide on 2 findings' });
-    fireEvent.click(within(form).getByRole('radio', { name: /By design/ }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Not an issue' }));
+    fireEvent.click(within(form).getByRole('radio', { name: /It works as we intend/ }));
     // Guidance is optional: the button says whether it writes any.
     expect(within(form).getByRole('button', { name: 'Record for 2' })).toBeEnabled();
+    fireEvent.click(within(form).getByRole('checkbox', { name: /Also give this to every later scan/ }));
+    fireEvent.click(within(form).getByRole('button', { name: 'More options' }));
     fireEvent.change(within(form).getByLabelText(/one entry citing all 2/), { target: { value: 'Declined.' } });
     fireEvent.change(within(form).getByLabelText(/^Why/), { target: { value: 'the project declined these' } });
     memoryService.disposeBatch.mockResolvedValue({ batch: 'd-2', kind: 'by_design', applied: ['mem-t-035', 'mem-t-001'], skipped: [], guidance: ['g'] });
@@ -237,8 +245,9 @@ describe('Triage', () => {
   it('says what each disposition does, and what holding out does', async () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
     const form = await screen.findByRole('form', { name: 'Decide on this finding' });
-    fireEvent.mouseOver(within(form).getByText('worth fixing', { exact: false }));
+    fireEvent.mouseOver(within(form).getByRole('button', { name: 'Valid' }));
     expect(await screen.findByRole('tooltip')).toHaveTextContent('later scans still report it until it is fixed');
+    fireEvent.click(within(form).getByRole('button', { name: 'More options' }));
     fireEvent.mouseOver(within(form).getByText(/Hold out from scans/));
     await waitFor(() => expect(screen.getAllByRole('tooltip').some((t) => /Touchstone can see/.test(t.textContent))).toBe(true));
   });
@@ -284,28 +293,84 @@ describe('Triage', () => {
 
   it('offers no import without a run: report ids need one', async () => {
     page('/memories/tooling?tab=triage');
-    await screen.findByRole('tab', { name: 'Needs a decision · 3' });
+    await screen.findByRole('tab', { name: 'To decide · 3' });
     expect(screen.queryByRole('button', { name: 'Import decisions from a file…' })).not.toBeInTheDocument();
   });
 
   it('records a disposition with no reason and no guidance', async () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
     const form = await screen.findByRole('form', { name: 'Decide on this finding' });
-    fireEvent.click(within(form).getByRole('radio', { name: /^Valid/ }));
-    fireEvent.change(within(form).getByLabelText(/^Why/), { target: { value: '' } });
+    // Valid is one click, and doesn't carry the reason the scan gave for another choice.
     memoryService.dispose.mockResolvedValue({ batch: 'd-3', kind: 'valid', applied: ['mem-t-035'], skipped: [], guidance: [] });
-    fireEvent.click(within(form).getByRole('button', { name: 'Record' }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Valid' }));
     await waitFor(() => expect(memoryService.dispose).toHaveBeenCalledWith('mem-t-035',
       expect.objectContaining({ kind: 'valid', why: '', guidance: undefined })));
+  });
+
+  it('Not an issue is stored as one of the three kinds it folds', async () => {
+    ALL = [F01];
+    memoryService.dispose.mockResolvedValue({ batch: 'd-5', kind: 'fp_wrong', applied: ['mem-t-001'], skipped: [], guidance: [] });
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    const form = await screen.findByRole('form', { name: 'Decide on this finding' });
+    // Nothing to fill in until a choice needs it.
+    expect(within(form).queryByRole('radio')).not.toBeInTheDocument();
+    expect(within(form).queryByRole('button', { name: /^Record/ })).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByRole('button', { name: 'Not an issue' }));
+    expect(within(form).getByRole('radio', { name: 'The scan got it wrong' })).toBeChecked();
+    fireEvent.change(within(form).getByLabelText(/^Why/), { target: { value: 'checked upstream' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(memoryService.dispose).toHaveBeenLastCalledWith('mem-t-001',
+      expect.objectContaining({ kind: 'fp_wrong', why: 'checked upstream', guidance: undefined, holdout: false })));
+  });
+
+  it('the reason becomes the guidance when it is also given to later scans', async () => {
+    ALL = [F01];
+    memoryService.dispose.mockResolvedValue({ batch: 'd-6', kind: 'fp_context', applied: ['mem-t-001'], skipped: [], guidance: ['g'] });
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    const form = await screen.findByRole('form', { name: 'Decide on this finding' });
+    fireEvent.click(within(form).getByRole('button', { name: 'Not an issue' }));
+    fireEvent.change(within(form).getByLabelText(/^Why/), { target: { value: 'nonce is checked by the IdP library' } });
+    fireEvent.click(within(form).getByRole('checkbox', { name: /Also give this to every later scan/ }));
+    fireEvent.click(within(form).getByRole('button', { name: 'Record + guidance' }));
+    await waitFor(() => expect(memoryService.dispose).toHaveBeenLastCalledWith('mem-t-001', expect.objectContaining({
+      kind: 'fp_context', why: 'nonce is checked by the IdP library',
+      guidance: { text: 'nonce is checked by the IdP library', scope: 'all', always: false },
+    })));
+  });
+
+  it('a duplicate names what it duplicates', async () => {
+    ALL = [F01];
+    memoryService.dispose.mockResolvedValue({ batch: 'd-7', kind: 'duplicate', applied: ['mem-t-001'], skipped: [], guidance: [] });
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    const form = await screen.findByRole('form', { name: 'Decide on this finding' });
+    fireEvent.click(within(form).getByRole('button', { name: 'Duplicate' }));
+    expect(within(form).getByRole('button', { name: 'Record' })).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(/^Duplicate of/), { target: { value: 'FINDING-005' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(memoryService.dispose).toHaveBeenLastCalledWith('mem-t-001',
+      expect.objectContaining({ kind: 'duplicate', duplicateOf: 'FINDING-005', guidance: undefined })));
+  });
+
+  it('shows only the lists that hold something, beside To decide and Decided', async () => {
+    ALL = [F01];
+    page(`/memories/tooling?run=${RUN}&tab=triage`);
+    expect(await screen.findByRole('tab', { name: 'To decide · 1' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Decided · 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Files not found · 1' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Later/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^With a suggestion/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Proposed guidance/ })).not.toBeInTheDocument();
   });
 
   it('holds a decision out from scans: no guidance, and the decision says so', async () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
     const form = await screen.findByRole('form', { name: 'Decide on this finding' });
-    fireEvent.click(within(form).getByRole('radio', { name: /^By design/ }));
-    expect(within(form).getByLabelText(/^Guidance for later scans/)).toBeInTheDocument();
+    fireEvent.click(within(form).getByRole('radio', { name: /It works as we intend/ }));
+    fireEvent.click(within(form).getByRole('button', { name: 'More options' }));
+    expect(within(form).getByLabelText(/^Guidance text/)).toBeInTheDocument();
     fireEvent.click(within(form).getByRole('checkbox', { name: /^Hold out from scans/ }));
-    expect(within(form).queryByLabelText(/^Guidance for later scans/)).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText(/^Guidance text/)).not.toBeInTheDocument();
+    expect(within(form).queryByRole('checkbox', { name: /Also give this to every later scan/ })).not.toBeInTheDocument();
     memoryService.dispose.mockResolvedValue({ batch: 'd-4', kind: 'by_design', applied: ['mem-t-035'], skipped: [], guidance: [] });
     fireEvent.click(within(form).getByRole('button', { name: 'Record' }));
     await waitFor(() => expect(memoryService.dispose).toHaveBeenCalledWith('mem-t-035',
@@ -349,7 +414,7 @@ describe('Triage', () => {
 
   it('proposals are accepted as the person\'s guidance, or rejected with a reason', async () => {
     page(`/memories/tooling?run=${RUN}&tab=triage`);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Proposals · 1' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Proposed guidance · 1' }));
     expect(await screen.findByText('body of mem-t-p1')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reject…' }));
     expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
