@@ -26,6 +26,7 @@ import RunProgressLog from '../components/RunProgressLog';
 import RunDataPanel from '../components/RunDataPanel';
 import RunDiscussion from '../components/runs/RunDiscussion';
 import Markdown from '../components/Markdown';
+import Proposals from '../components/proposals/Proposals';
 import TriageTab from '../components/memory/TriageTab';
 import { kindLabel } from '../components/memory/triageFormat';
 import { AuthContext } from '../contexts/AuthContextValue';
@@ -346,6 +347,7 @@ export default function RunPage() {
             </Typography>
           )}
           {touchstone && touchstone.verdict !== 'ok' && <TouchstoneCard touchstone={touchstone} />}
+          {run.project && finished && <Proposals project={run.project} run={runId} />}
           <RunFindings runId={runId} out={wrote} />
           {run.project && wrote && !wrote.domains.some((d) => d.domain === run.project) && (
             <OwnFindings runId={runId} project={run.project} />

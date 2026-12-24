@@ -49,7 +49,7 @@ describe('TopNav', () => {
   });
 
   it('counts the findings waiting for a decision', () => {
-    bar({ domains: [{ domain: 'tooling', kind: 'project', triage: 9 }] });
+    bar({ domains: [{ domain: 'tooling', kind: 'project', triage: 7, proposals: 2 }] });
     const findings = screen.getByRole('button', { name: /^Findings/ });
     expect(within(findings).getByLabelText('9 to decide')).toHaveTextContent('9');
   });

@@ -30,7 +30,9 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import workloadService from '../services/workloadService';
-import { bodyFrom, humanize, isSecretName, isSecretRow, repositoriesText, rowsFor, savedText } from '../components/workloads/publishForm';
+import {
+  bodyFrom, humanize, isPostingRow, isSecretName, isSecretRow, newPostingRow, postingName, postingRepo, repositoriesText, rowsFor, savedText,
+} from '../components/workloads/publishForm';
 
 const ROLES = [
   { value: 'member', label: 'Members set it' },
@@ -145,6 +147,37 @@ function InputRow({ row, onChange }) {
   );
 }
 
+// The tokens Governor posts approved proposals with, one a repository so
+// that each can be a fine-grained one. For agents that propose actions.
+function PostingTokens({ rows, onChange }) {
+  const mine = rows.filter(isPostingRow);
+  const put = (row, next) => onChange(rows.map((x) => (x === row ? next : x)));
+  return (
+    <Paper variant="outlined" sx={{ p: 3 }} component="section" aria-label="Posting to GitHub">
+      <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>Posting to GitHub</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Only for an agent that proposes comments, labels and the like. Governor posts what a project&apos;s PMC approves with these tokens.
+        The agent is never given them. Each needs write access to issues and pull requests on its repository.
+      </Typography>
+      {mine.map((row) => (
+        <Box key={row.saved ? row.name : row.posting}
+          sx={{ py: 1.5, borderTop: '1px solid #f4f4f5', display: 'grid', gridTemplateColumns: { xs: '1fr', md: '280px 1fr auto' }, gap: 1.5, alignItems: 'start' }}>
+          {row.saved
+            ? <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 600, pt: 1.25, overflowWrap: 'anywhere' }}>{postingRepo(row) || 'Any other repository'}</Typography>
+            : <TextField size="small" label="Repository" placeholder="apache/tooling-agents" value={postingRepo(row)} sx={FIELD}
+                onChange={(e) => put(row, { ...row, name: postingName(e.target.value) })} helperText="Blank: any repository without its own token" />}
+          {row.saved
+            ? <SavedSecret row={row} onChange={(next) => put(row, next)} />
+            : <SecretField label="GitHub token (can't be shown again once saved)" value={row.value} onChange={(value) => put(row, { ...row, value })} />}
+          <Button size="small" sx={{ textTransform: 'none', color: '#b91c1c', mt: 0.5 }} aria-label={`Remove the token for ${postingRepo(row) || 'any other repository'}`}
+            onClick={() => onChange(rows.filter((x) => x !== row))}>Remove</Button>
+        </Box>
+      ))}
+      <Button size="small" variant="outlined" onClick={() => onChange([...rows, newPostingRow()])} sx={{ textTransform: 'none', mt: 1 }}>Add a token</Button>
+    </Paper>
+  );
+}
+
 const EMPTY = {
   deployment: '', name: '', description: '', produces: '', typicalDuration: '', memoryNote: '', enabled: true,
   scope: 'some', projectsText: '', reposText: '', rows: [], addText: '',
@@ -213,7 +246,7 @@ export default function WorkloadEditorPage() {
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const counts = useMemo(() => ({
     member: form.rows.filter((r) => r.role === 'member').length,
-    fixed: form.rows.filter((r) => r.role === 'fixed').length,
+    fixed: form.rows.filter((r) => r.role === 'fixed' && !isPostingRow(r)).length,
   }), [form.rows]);
 
   const save = async (e) => {
@@ -271,12 +304,14 @@ export default function WorkloadEditorPage() {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             {counts.member} set by members, {counts.fixed} fixed by you. Members never see fixed values; runs record only their names. Passwords and tokens can't be shown again once saved, to site admins either.
           </Typography>
-          {form.rows.length === 0 && <Typography variant="body2" color="text.secondary">This agent declares no inputs.</Typography>}
-          {form.rows.map((r, n) => (
+          {form.rows.every(isPostingRow) && <Typography variant="body2" color="text.secondary">This agent declares no inputs.</Typography>}
+          {form.rows.map((r, n) => (isPostingRow(r) ? null : (
             <InputRow key={r.name} row={r} onChange={(next) => setForm((f) => ({ ...f, rows: f.rows.map((x, k) => (k === n ? next : x)) }))} />
-          ))}
+          )))}
         </Paper>
       )}
+
+      {form.deployment && <PostingTokens rows={form.rows} onChange={(rows) => set('rows')(rows)} />}
 
       <Paper variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }} component="section" aria-label="Who may use it">
         <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>Who may add it</Typography>

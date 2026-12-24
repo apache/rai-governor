@@ -142,8 +142,9 @@ export default function TopNav() {
   const places = placesFor(ctx);
   const here = placeOf(location.pathname, location.search);
   const user = auth?.user;
-  // Findings waiting for a decision in this project.
-  const waiting = isProject(ctx.space) ? (ctx.domains || []).find((d) => d.domain === ctx.space)?.triage || 0 : 0;
+  // Findings and proposed actions waiting for a decision in this project.
+  const mine = isProject(ctx.space) ? (ctx.domains || []).find((d) => d.domain === ctx.space) : null;
+  const waiting = (mine?.triage || 0) + (mine?.proposals || 0);
   return (
     <Box component="nav" aria-label="Main" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
       <SpaceSwitcher />

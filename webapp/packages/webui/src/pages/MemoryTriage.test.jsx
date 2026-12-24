@@ -7,6 +7,7 @@ import MemoryPage from './MemoryPage';
 import memoryService from '../services/memoryService';
 import { category, unlocated } from '../components/memory/triageFormat';
 
+vi.mock('../services/proposalService', () => ({ default: { list: vi.fn(() => Promise.reject(new Error('no'))) } }));
 vi.mock('../services/memoryService', () => ({
   default: {
     guidanceRepos: vi.fn(() => Promise.resolve({ repos: [] })),

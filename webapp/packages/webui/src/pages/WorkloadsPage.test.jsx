@@ -20,6 +20,7 @@ vi.mock('../services/workloadService', () => ({
     schedules: vi.fn(() => Promise.resolve({ schedules: [], canManage: false })),
   },
 }));
+vi.mock('../services/proposalService', () => ({ default: { list: vi.fn(() => Promise.reject(new Error('no'))) } }));
 vi.mock('../services/memoryService', () => ({
   default: {
     isEnabled: vi.fn(() => Promise.resolve(true)), runs: vi.fn(), forRun: vi.fn(), get: vi.fn(() => Promise.resolve({ body: '' })),

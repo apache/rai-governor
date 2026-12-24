@@ -205,6 +205,41 @@ describe('WorkloadEditorPage', () => {
     });
   });
 
+  it('saves a posting token for each repository, apart from the agent\'s inputs', async () => {
+    workloadService.catalog.mockResolvedValue({ workloads: [saved({ savedSecrets: [{ name: 'postingToken:apache/a', by: 'asf:akm', at: null }] })] });
+    workloadService.update.mockResolvedValue({});
+    pages('/workload-catalog/m');
+    const section = within(await screen.findByRole('region', { name: 'Posting to GitHub' }));
+    expect(section.getByText('apache/a')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Inputs' })).queryByText(/postingToken/)).toBeNull();
+    fireEvent.click(section.getByRole('button', { name: 'Add a token' }));
+    const repo = section.getByLabelText('Repository');
+    const token = section.getByLabelText('GitHub token (can\'t be shown again once saved)');
+    expect(token).toHaveAttribute('type', 'password');
+    fireEvent.change(repo, { target: { value: 'apache/A' } });
+    fireEvent.change(token, { target: { value: 'pat_b' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Posting to GitHub: two tokens for apache/a')).toBeInTheDocument();
+    expect(workloadService.update).not.toHaveBeenCalled();
+    fireEvent.change(repo, { target: { value: 'apache/b' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(workloadService.update).toHaveBeenCalled());
+    expect(workloadService.update.mock.calls[0][1]).toMatchObject({
+      keepSecrets: ['postingToken:apache/a'], secretInputs: ['postingToken:apache/b'],
+      fixedInputs: { smtpHost: 'mail.example.org', 'postingToken:apache/b': 'pat_b' },
+    });
+  });
+
+  it('removes a posting token', async () => {
+    workloadService.catalog.mockResolvedValue({ workloads: [saved({ savedSecrets: [{ name: 'postingToken', by: null, at: null }] })] });
+    workloadService.update.mockResolvedValue({});
+    pages('/workload-catalog/m');
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove the token for any other repository' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(workloadService.update).toHaveBeenCalled());
+    expect(workloadService.update.mock.calls[0][1].keepSecrets).toEqual([]);
+  });
+
   it('marks a fixed value as a secret', async () => {
     workloadService.catalog.mockResolvedValue({ workloads: [saved({ savedSecrets: [] })] });
     workloadService.update.mockResolvedValue({});

@@ -15,6 +15,7 @@ import memoryService from '../services/memoryService';
 import BrowseTab from '../components/memory/BrowseTab';
 import AskTab from '../components/memory/AskTab';
 import ReviewTab from '../components/memory/ReviewTab';
+import Proposals from '../components/proposals/Proposals';
 import TriageTab from '../components/memory/TriageTab';
 import { TouchstoneChip } from '../components/Touchstone';
 
@@ -117,7 +118,7 @@ export default function MemoryPage() {
             {tab === 'triage' ? 'Findings' : 'Knowledge'}{current && !all && inSpace !== SHARED ? ` · ${domain}` : ''}
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            {tab === 'triage' ? 'What scans found, for a person to decide. Later scans are told what was decided.'
+            {tab === 'triage' ? 'What scans found and what agents propose, for a person to decide.'
               : 'What agents and people have recorded, with where it came from and how far it has been checked.'}
           </Typography>
         </Box>
@@ -183,6 +184,9 @@ export default function MemoryPage() {
               key={`${domain}:${run || ''}`} domain={domain} run={run} select={select}
               canReview={current.canReview ?? info.you?.canReview} onReviewed={loadDomains}
             />
+          )}
+          {tab === 'triage' && !all && current.kind === 'project' && (
+            <Proposals key={`p:${domain}:${run || ''}`} project={domain} run={run} onDecided={loadDomains} />
           )}
           {tab === 'triage' && !all && (
             <TriageTab

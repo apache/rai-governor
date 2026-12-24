@@ -12,11 +12,13 @@ import RunDiscussRedirect from './RunDiscussRedirect';
 import { AuthContext } from '../contexts/AuthContextValue';
 import workloadService from '../services/workloadService';
 import memoryService from '../services/memoryService';
+import proposalService from '../services/proposalService';
 
 vi.mock('../services/workloadService', () => ({
   default: { getRun: vi.fn(), list: vi.fn(() => Promise.resolve({ workloads: [] })), stopRun: vi.fn() },
 }));
 vi.mock('../services/chatService', () => ({ default: { getProviders: vi.fn(() => Promise.resolve({})) } }));
+vi.mock('../services/proposalService', () => ({ default: { list: vi.fn(() => Promise.reject(new Error('no'))) } }));
 vi.mock('../services/memoryService', () => ({
   default: {
     isEnabled: vi.fn(() => Promise.resolve(false)), forRun: vi.fn(), triage: vi.fn(), get: vi.fn(), digest: vi.fn(),
@@ -173,6 +175,18 @@ describe('RunPage', () => {
     expect(memoryService.triage).not.toHaveBeenCalled();
     memoryService.isEnabled.mockResolvedValue(false);
     memoryService.runFindings.mockRejectedValue(new Error('no'));
+  });
+
+  it('shows what the run proposes between its report and its findings', async () => {
+    proposalService.list.mockResolvedValue({
+      project: RUN.project, canApprove: true, decided: [], counts: { open: 1, decided: 0 },
+      open: [{ id: 'p', op: 'comment', repo: 'apache/x', number: 3, title: 'Broken', body: 'Which version?', status: 'pending', postable: true }],
+    });
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}` });
+    const section = await screen.findByRole('region', { name: 'Proposed actions' });
+    expect(proposalService.list).toHaveBeenCalledWith(RUN.project, RUN.runId);
+    expect(within(section).getByRole('button', { name: 'Approve and post' })).toBeInTheDocument();
+    proposalService.list.mockRejectedValue(new Error('no'));
   });
 
   it('asks about a finished run in a panel beside the page, and keeps the conversation', async () => {

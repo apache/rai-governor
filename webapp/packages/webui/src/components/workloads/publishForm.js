@@ -23,6 +23,15 @@ export function humanize(name) {
   return words ? words[0].toUpperCase() + words.slice(1).toLowerCase() : '';
 }
 
+// The GitHub tokens that approved proposals are posted with: fixed inputs
+// named "postingToken:owner/name", or "postingToken" for any repository
+// without its own. No run is given them (the API's workload_service).
+const POSTING = 'postingToken';
+export const isPostingRow = (r) => r.name === POSTING || r.name.startsWith(`${POSTING}:`);
+export const postingRepo = (r) => r.name.slice(POSTING.length + 1);
+export const postingName = (repo) => (repo.trim() ? `${POSTING}:${repo.trim()}` : POSTING);
+export const newPostingRow = () => ({ ...guessRow(postingName('')), role: 'fixed', secret: true, posting: Date.now() });
+
 // A first guess at each input's role, for a new workload: secrets and
 // where results go are the admin's; a source repository is the member's
 // pick from the project's; the rest the admin decides.
@@ -105,6 +114,14 @@ export function bodyFrom(form) {
   });
   const fixed = form.rows.filter((r) => r.role === 'fixed');
   const kept = (r) => Boolean(r.saved) && !r.replacing;
+  const posting = fixed.filter(isPostingRow);
+  for (const r of posting) {
+    const repo = postingRepo(r);
+    const where = repo || 'any other repository';
+    if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`Posting to GitHub: write the repository as owner/name, not "${repo}"`);
+    if (posting.some((x) => x !== r && x.name.toLowerCase() === r.name.toLowerCase())) throw new Error(`Posting to GitHub: two tokens for ${where}`);
+    if (!r.saved && !r.value.trim()) throw new Error(`Posting to GitHub: enter the token for ${where}, or remove it`);
+  }
   const blank = fixed.find((r) => r.saved && r.replacing && !r.value);
   if (blank) throw new Error(`${blank.name}: enter the new value, or keep the saved one`);
   const fixedInputs = Object.fromEntries(fixed.filter((r) => !kept(r)).map((r) => {
