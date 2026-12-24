@@ -24,7 +24,7 @@ Entries are stored in the S3-compatible store when `STORAGE_PROVIDER=s3`. Otherw
 There are two kinds of domain.
 
 - **Shared domains** are the ones in `MEMORY_DOMAINS`. Site admins and `MEMORY_WRITERS` read, write and review them. Anyone else signed in reads only those also in `MEMORY_OPEN_DOMAINS`, because admin runs can record findings from private repositories there.
-- **A project's domain** is named for the project, by its LDAP name (`whimsy`), and exists from its first write. Its PMC and site admins read, write and review it. Committers don't read it: it holds security findings.
+- **A project's domain** is named for the project, by its LDAP name (`whimsy`), and exists from its first write. Its PMC and site admins read, write and review it. Committers don't read it: it holds security findings. The one thing a committer sees is the list of what a run they started found: each finding's title, severity, file and decision, on that run's page. Not the entries, the reasons or the guidance.
 
 | | Shared domain | Open shared domain | Project domain |
 |---|---|---|---|
@@ -110,6 +110,7 @@ All under `/memory`, with a session.
 | `GET /memory/domains` | domains with entry, raw, due and review-queue counts; what you may do |
 | `GET /memory/{domain}/search` | summaries. `q`, `type`, `trust_tier`, `due_by`, `include_inactive`, `order=newest\|oldest`, `limit`, `origin` (repeatable; a trailing `*` is a prefix) |
 | `GET /memory/{domain}/triage` | one page of a Findings list, oldest first: `view=needs\|suggested\|later\|proposals\|decided\|unlocated`, `run`, `repo`, `offset`, `limit` (50, at most 200); with every list's `counts` and the `repos` there are |
+| `GET /memory/by-run/{run_id}/findings` | for whoever may see the run (its launcher, the project's PMC, site admins): the findings the run wrote, each as `finding`, `title`, `severity`, `file`, `commit`, `decision` and `later`, with `counts`. At most 200 each of undecided, later and decided. 404 for anyone else, and for a run that has no project |
 | `POST /memory/later` | `{ids, on}`: undecided findings into the Later list (`on: true`, the default) or back to To decide. Not a decision; each one skipped says why |
 | `POST /memory/{domain}/dispositions/import` | decisions from a file for one run: `{run, apply, file: {report, decided_by, dispositions: [{finding or entry, kind, why, duplicate_of, filed_as, guidance, holdout}]}}`. `finding` is the report's id (`FINDING-003`); report ids are only unique within a run, so the run picks the findings, including ones it found again. A line matching no entry or several is refused. For a run whose entries record no report ids, a line's `title` (the finding's title in the report) picks it instead, exactly, among what that run wrote. `apply: false` previews. Recorded as the caller, one batch per line, with `(triaged by <decided_by>)` added to the reason; a finding already decided another way is refused. The same guidance on several lines is written once |
 | `GET /memory/entries/{id}` | one entry: frontmatter and body |

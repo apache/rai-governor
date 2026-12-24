@@ -407,6 +407,53 @@ async def run_memories(
     return {"run": await asyncio.to_thread(run_summary, run_id, user), "domains": domains}
 
 
+def _for_launcher(hit: Dict[str, Any]) -> Dict[str, Any]:
+    """A finding as its run's launcher may see it: what it is and where, and
+    whether it was decided. Not the entry, the reason or the guidance."""
+    f = (hit.get("evidence") or {}).get("finding") or {}
+    return {"finding": f.get("global_id"), "title": hit.get("title"), "severity": f.get("severity"),
+            "file": f.get("file"), "commit": f.get("commit"),
+            "decision": hit.get("disposition"), "later": bool(hit.get("later"))}
+
+
+@router.get("/by-run/{run_id}/findings", dependencies=[per_user("memory_search", get_current_user)])
+async def run_findings(
+    run_id: str,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    """The findings a project's run wrote, for whoever may see the run. A
+    committer may see the runs they start and what those return, but not the
+    project's memory: this is the list of what their own run found, with
+    each finding's title, severity, file and decision, and nothing else.
+    At most 200 of each of undecided, later and decided."""
+    from auth.project_access import can_see_run
+    from services.run_registry import get_run_registry
+
+    def lookup():
+        try:
+            return get_run_registry().get(run_id)
+        except Exception:
+            return None
+
+    rec = await asyncio.to_thread(lookup)
+    if rec is None or not rec.project or not can_see_run(user, rec.user_id, rec.project):
+        raise HTTPException(status_code=404, detail="No such run")
+    domain = rec.project
+    if access.project_of(domain) is None:
+        raise HTTPException(status_code=404, detail="No such run")
+    service = get_memory_service(db)
+    hits: List[Dict[str, Any]] = []
+    counts: Dict[str, int] = {}
+    for view in ("needs", "later", "decided"):
+        page = await service.triage_page(domain, view, rec.run_id, None, 0, 200)
+        hits.extend(page["hits"])
+        counts = page["counts"]
+    return {"run": rec.run_id, "project": rec.project,
+            "findings": [_for_launcher(h) for h in hits],
+            "counts": {k: counts.get(k, 0) for k in ("needs", "later", "decided")}}
+
+
 @router.get("/{domain}/runs")
 async def domain_runs(
     domain: str,

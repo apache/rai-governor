@@ -24,6 +24,7 @@ vi.mock('../services/memoryService', () => ({
   default: {
     isEnabled: vi.fn(() => Promise.resolve(true)), runs: vi.fn(), forRun: vi.fn(), get: vi.fn(() => Promise.resolve({ body: '' })),
     triage: vi.fn(() => Promise.resolve({ hits: [], total: 0, counts: {}, repos: [] })),
+    runFindings: vi.fn(() => Promise.reject(new Error('no'))),
   },
 }));
 vi.mock('../hooks/useRun', () => ({

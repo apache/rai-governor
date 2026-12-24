@@ -7,7 +7,7 @@ Every run has one page, `/run/<id>`: a workload started by a person or a schedul
 The first tab is what the run says and what it found.
 
 - **The report** is the run's own text, shown as Markdown. A workload gets one by returning it: `{"report": "<Markdown>"}`, or `outputText`, the older name. A result that is only a string is the report. Raw HTML in it shows as text, images aren't loaded, and only http and https links are links.
-- **Findings** the run wrote to the project's memory are listed under the report, to decide there: the same list as Findings in the top bar, limited to this run ([memory.md](memory.md)). People who can't read the project's findings don't see it.
+- **Findings** the run wrote to the project's memory are listed under the report, to decide there: the same list as Findings in the top bar, limited to this run ([memory.md](memory.md)). A committer, who can't read the project's findings, sees the list of what a run they started found, with each finding's title, severity, file and decision, and decides nothing.
 - While the run is going, and when it failed, the tab shows its log.
 - A Touchstone verdict other than `ok` shows here too ([evaluation.md](evaluation.md)).
 

@@ -27,6 +27,7 @@ import RunDataPanel from '../components/RunDataPanel';
 import RunDiscussion from '../components/runs/RunDiscussion';
 import Markdown from '../components/Markdown';
 import TriageTab from '../components/memory/TriageTab';
+import { kindLabel } from '../components/memory/triageFormat';
 import { AuthContext } from '../contexts/AuthContextValue';
 import { RunStatus } from '../components/workloads/runBits';
 import { LIVE_STATUSES, duration, memoriesPath, reportOf, runTarget, when } from '../components/workloads/runFormat';
@@ -50,6 +51,45 @@ function eventLine(ev) {
   if (ev.type === 'agent_end') return `■ ${ev.agent_name}${ev.error ? `: ${ev.error}` : ''}`;
   if (ev.type === 'llm_call') return `>>> ${ev.provider || ''}/${ev.model || ''}`;
   return `${ev.type}${msg ? `: ${msg}` : ''}`;
+}
+
+// For someone who started the run but can't read the project's findings
+// (a committer): the list of what their run found, to read. The project's
+// PMC decides.
+function OwnFindings({ runId, project }) {
+  const [out, setOut] = useState(null);
+  useEffect(() => {
+    let live = true;
+    memoryService.runFindings(runId).then((o) => { if (live) setOut(o); }, () => { if (live) setOut(null); });
+    return () => { live = false; };
+  }, [runId]);
+  if (!out?.findings?.length) return null;
+  const more = (out.counts.needs + out.counts.later + out.counts.decided) - out.findings.length;
+  return (
+    <Box component="section" aria-label="Findings" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+      <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>Findings</Typography>
+      <Typography variant="body2" color="text.secondary">
+        What this run found. {project}'s PMC decides on each; you see the outcome here.
+      </Typography>
+      <Paper variant="outlined" component="ul" sx={{ m: 0, p: 0, listStyle: 'none' }}>
+        {out.findings.map((f, i) => (
+          <Box component="li" key={`${f.finding}-${i}`}
+            sx={{ px: 2, py: 1.25, borderTop: i ? '1px solid #f4f4f5' : 'none', display: 'flex', gap: 1.5, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <Box sx={{ flex: '1 1 420px', minWidth: 0 }}>
+              <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                {f.severity && <b>{f.severity} </b>}{f.finding}{f.file && <> · <code>{f.file}</code></>}
+              </Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>{f.title || f.finding}</Typography>
+            </Box>
+            <Typography variant="body2" sx={{ color: f.decision ? '#065f46' : '#52525b', whiteSpace: 'nowrap' }}>
+              {f.decision ? `Decided: ${kindLabel(f.decision)}` : f.later ? 'Set aside for later' : 'Not decided yet'}
+            </Typography>
+          </Box>
+        ))}
+      </Paper>
+      {more > 0 && <Typography variant="caption" color="text.secondary">And {more} more.</Typography>}
+    </Box>
+  );
 }
 
 function ProgressLog({ lines, events, status, reconnect }) {
@@ -307,6 +347,9 @@ export default function RunPage() {
           )}
           {touchstone && touchstone.verdict !== 'ok' && <TouchstoneCard touchstone={touchstone} />}
           <RunFindings runId={runId} out={wrote} />
+          {run.project && wrote && !wrote.domains.some((d) => d.domain === run.project) && (
+            <OwnFindings runId={runId} project={run.project} />
+          )}
         </Box>
       )}
 

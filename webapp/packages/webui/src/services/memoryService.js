@@ -108,6 +108,13 @@ const memoryService = {
     return request(`/memory/by-run/${enc(runId)}`);
   },
 
+  // What a project's run found, for whoever may see the run: titles, where,
+  // and whether each was decided. For the launcher, who may not read the
+  // project's memory.
+  runFindings(runId) {
+    return request(`/memory/by-run/${enc(runId)}/findings`);
+  },
+
   batchReview({ ids, action, why, reviewBy, restoreSuperseded }) {
     const body = { ids, action, why: why || '', restore_superseded: !!restoreSuperseded };
     if (reviewBy) body.review_by = reviewBy;

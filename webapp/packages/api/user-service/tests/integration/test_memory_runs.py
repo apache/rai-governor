@@ -229,3 +229,50 @@ def test_frontmatter_round_trips_run():
                                 "author": "agent:x (model: m)", "created": "2026-11-10T00:00:00Z",
                                 "summary": "s", "run": "r-1"})
     assert fm.run == "r-1" and Frontmatter.from_dict(fm.to_dict()).run == "r-1"
+
+
+@pytest.mark.asyncio
+async def test_the_launcher_sees_what_their_run_found_and_no_more(env):
+    # A committer reads no project memory, but sees the runs they start and
+    # what those return. Of their own run's findings they get the list:
+    # title, where, and whether each was decided.
+    db, reg, c = env
+    mine, ids = await _find(db, reg, "whimsy", COMMITTER)
+    others, _ = await _find(db, reg, "whimsy", PMC)
+    _Who.user = PMC
+    r = c.post(f"/memory/entries/{ids[0]}/disposition",
+               json={"kind": "by_design", "why": "SECRET-REASON", "guidance": {"text": "SECRET-GUIDANCE", "scope": "all"}})
+    assert r.status_code == 200, r.text
+
+    _Who.user = COMMITTER
+    assert c.get("/memory/whimsy/triage", params={"run": mine.run_id}).status_code == 404
+    assert c.get(f"/memory/entries/{ids[0]}").status_code == 404
+    out = c.get(f"/memory/by-run/{mine.run_id}/findings")
+    assert out.status_code == 200, out.text
+    body = out.json()
+    assert body["project"] == "whimsy" and body["counts"] == {"needs": 1, "later": 0, "decided": 1}
+    assert sorted((f["title"], f["decision"]) for f in body["findings"]) == [
+        ("x", "by_design"), ("y", None)]      # each entry's title is its body's heading
+    # The proposal isn't a finding, and nothing of the entries, the reason or the guidance comes along.
+    assert all(set(f) == {"finding", "title", "severity", "file", "commit", "decision", "later"} for f in body["findings"])
+    for secret in ("SECRET-REASON", "SECRET-GUIDANCE", "Redirects are checked", *ids):
+        assert secret not in out.text
+
+    # Not a run they started, even in their own project.
+    assert c.get(f"/memory/by-run/{others.run_id}/findings").status_code == 404
+    # Its PMC and site admins see any of the project's runs, as they see the run.
+    for who in (PMC, ADMIN):
+        _Who.user = who
+        assert len(c.get(f"/memory/by-run/{mine.run_id}/findings").json()["findings"]) == 2
+    # Nobody outside it, and no run that isn't there.
+    _Who.user = OTHER
+    assert c.get(f"/memory/by-run/{mine.run_id}/findings").status_code == 404
+    assert c.get("/memory/by-run/no-such-run/findings").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_run_for_no_project_has_no_findings_list(env):
+    db, reg, c = env
+    rec = reg.new_record(user_id=COMMITTER["uid"], agent_name="x", project=None)
+    _Who.user = COMMITTER
+    assert c.get(f"/memory/by-run/{rec.run_id}/findings").status_code == 404

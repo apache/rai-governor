@@ -20,6 +20,7 @@ vi.mock('../services/chatService', () => ({ default: { getProviders: vi.fn(() =>
 vi.mock('../services/memoryService', () => ({
   default: {
     isEnabled: vi.fn(() => Promise.resolve(false)), forRun: vi.fn(), triage: vi.fn(), get: vi.fn(), digest: vi.fn(),
+    runFindings: vi.fn(() => Promise.reject(new Error('no'))),
     dispose: vi.fn(), later: vi.fn(),
   },
 }));
@@ -148,6 +149,30 @@ describe('RunPage', () => {
     fireEvent.click(within(findings).getByRole('button', { name: 'Valid' }));
     await waitFor(() => expect(memoryService.dispose).toHaveBeenCalledWith('mem-t-001', expect.objectContaining({ kind: 'valid' })));
     memoryService.isEnabled.mockResolvedValue(false);
+  });
+
+  it('shows a committer what their own run found, to read and not to decide', async () => {
+    memoryService.isEnabled.mockResolvedValue(true);
+    // They read none of the project's memory.
+    memoryService.forRun.mockResolvedValue({ run: { runId: RUN.runId, visible: true }, domains: [] });
+    memoryService.runFindings.mockResolvedValue({
+      run: RUN.runId, project: 'tooling', counts: { needs: 1, later: 0, decided: 1 },
+      findings: [
+        { finding: 'FINDING-001', title: 'OIDC nonce missing', severity: 'Medium', file: 'src/a.py', decision: null, later: false },
+        { finding: 'FINDING-002', title: 'Open redirect', severity: 'Low', file: null, decision: 'by_design', later: false },
+      ],
+    });
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}` });
+    const findings = await screen.findByRole('region', { name: 'Findings' });
+    expect(memoryService.runFindings).toHaveBeenCalledWith(RUN.runId);
+    expect(within(findings).getByText('OIDC nonce missing')).toBeInTheDocument();
+    expect(within(findings).getByText('Not decided yet')).toBeInTheDocument();
+    expect(within(findings).getByText('Decided: by design')).toBeInTheDocument();
+    expect(within(findings).getByText(/tooling's PMC decides on each/)).toBeInTheDocument();
+    expect(within(findings).queryByRole('button')).toBeNull();
+    expect(memoryService.triage).not.toHaveBeenCalled();
+    memoryService.isEnabled.mockResolvedValue(false);
+    memoryService.runFindings.mockRejectedValue(new Error('no'));
   });
 
   it('asks about a finished run in a panel beside the page, and keeps the conversation', async () => {
