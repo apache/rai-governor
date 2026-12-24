@@ -54,3 +54,15 @@ export const memoriesPath = (domain, runId, select, tab) => {
   if (tab) p.set('tab', tab);
   return `/memories/${encodeURIComponent(domain)}?${p}`;
 };
+
+// What a run's result says, as text to read: its report. A workload
+// returns one as "report" (or "outputText", the older name); a result that
+// is only text is the report.
+export function reportOf(result) {
+  if (typeof result === 'string') return result.trim() || null;
+  if (!result || typeof result !== 'object') return null;
+  for (const k of ['report', 'outputText', 'output_text']) {
+    if (typeof result[k] === 'string' && result[k].trim()) return result[k];
+  }
+  return null;
+}

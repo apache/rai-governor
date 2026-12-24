@@ -4,20 +4,24 @@
 // blank and showed again.
 import React, { useEffect, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { renderWithRouter } from '../test/testUtils';
 import RunPage from './RunPage';
 import RunDiscussRedirect from './RunDiscussRedirect';
 import { AuthContext } from '../contexts/AuthContextValue';
 import workloadService from '../services/workloadService';
+import memoryService from '../services/memoryService';
 
 vi.mock('../services/workloadService', () => ({
   default: { getRun: vi.fn(), list: vi.fn(() => Promise.resolve({ workloads: [] })), stopRun: vi.fn() },
 }));
 vi.mock('../services/chatService', () => ({ default: { getProviders: vi.fn(() => Promise.resolve({})) } }));
 vi.mock('../services/memoryService', () => ({
-  default: { isEnabled: vi.fn(() => Promise.resolve(false)), forRun: vi.fn() },
+  default: {
+    isEnabled: vi.fn(() => Promise.resolve(false)), forRun: vi.fn(), triage: vi.fn(), get: vi.fn(), digest: vi.fn(),
+    dispose: vi.fn(), later: vi.fn(),
+  },
 }));
 // The stream reports the run's end a moment after the page loads (unless
 // fakeStream.ends is false).
@@ -83,36 +87,95 @@ describe('RunPage', () => {
     vi.useRealTimers();
   });
 
-  it('shows every run on one page: summary, trace, data, and discuss once it has finished', async () => {
-    workloadService.getRun.mockResolvedValue({ ...RUN, agentId: 'a1', opsLog: [{ op: 'set', namespace: 'files:x', key: 'k' }] });
+  it('shows the report first, as text to read, and the rest under Details', async () => {
+    workloadService.getRun.mockResolvedValue({
+      ...RUN, agentId: 'a1', opsLog: [{ op: 'set', namespace: 'files:x', key: 'k' }],
+      result: { outputText: '# Audit\n\nFound **2** things.\n\n- one\n- two', extra: { n: 2 } },
+    });
     renderWithRouter(
       <AuthContext.Provider value={{ user: { canAuthor: true } }}>
-        <Routes>
-          <Route path="/run/:runId" element={<RunPage />} />
-          <Route path="/run/:runId/discuss" element={<RunDiscussRedirect />} />
-        </Routes>
+        <Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>
       </AuthContext.Provider>,
-      { route: `/run/${RUN.runId}/discuss` });
-    // An old /discuss link opens the Discuss tab.
-    expect(await screen.findByRole('tab', { name: 'Discuss', selected: true })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Discuss' })).toBeVisible();
+      { route: `/run/${RUN.runId}` });
+    expect(await screen.findByRole('tab', { name: 'Report', selected: true })).toBeInTheDocument();
+    const report = screen.getByRole('region', { name: 'Report' });
+    expect(within(report).getByRole('heading', { name: 'Audit' })).toBeInTheDocument();
+    expect(within(report).getAllByRole('listitem')).toHaveLength(2);
+    // A finished run's log, inputs and raw result are a tab away.
+    expect(screen.queryByRole('region', { name: 'Progress log' })).toBeNull();
+    expect(screen.queryByText('sourceRepo')).toBeNull();
     expect(screen.getByRole('link', { name: 'Open in sandbox' })).toHaveAttribute('href', `/agent/a1/runs/${RUN.runId}`);
-    fireEvent.click(screen.getByRole('tab', { name: 'Trace' }));
-    expect(screen.getByRole('region', { name: 'Trace' })).toBeInTheDocument();
-    // The conversation is kept, out of sight, while another tab shows.
-    expect(screen.getByRole('textbox', { name: /Ask about the result/, hidden: true })).not.toBeVisible();
-    fireEvent.click(screen.getByRole('tab', { name: 'Data (1)' }));
-    expect(screen.getByRole('region', { name: 'Data operations' })).toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Summary' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Details' })); });
     expect(screen.getByRole('region', { name: 'Progress log' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Inputs' })).getByText('apache/rai-governor')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Result' })).getByText(/"extra"/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Trace' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Data operations' })).toHaveTextContent('Data store (1)');
   });
 
-  it('offers Discuss only once the run has finished', async () => {
+  it('says so when a finished run returned nothing to read', async () => {
+    workloadService.getRun.mockResolvedValue({ ...RUN, result: { count: 3 } });
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}` });
+    expect(await screen.findByText(/This run returned no report to read\. What it returned is under Details\./)).toBeInTheDocument();
+  });
+
+  it('opens the tabs old links name', async () => {
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}?tab=trace` });
+    expect(await screen.findByRole('tab', { name: 'Details', selected: true })).toBeInTheDocument();
+  });
+
+  it('shows the run\'s findings on the page, to decide there', async () => {
+    memoryService.isEnabled.mockResolvedValue(true);
+    memoryService.forRun.mockResolvedValue({
+      run: { runId: RUN.runId, visible: true },
+      domains: [{ domain: 'tooling', entries: 4, live: 4, by_type: { fact: 1, convention: 3 }, canReview: true }],
+    });
+    const hit = {
+      id: 'mem-t-001', title: 'OIDC nonce missing', type: 'fact', trust_tier: 'raw', run: RUN.runId,
+      origin: 'asvs:finding:apache/rai-governor', evidence: { finding: { global_id: 'FINDING-001', severity: 'Medium' } },
+    };
+    memoryService.triage.mockResolvedValue({ hits: [hit], total: 1, counts: { needs: 1 }, repos: ['apache/rai-governor'] });
+    memoryService.get.mockResolvedValue({ body: 'The nonce is never checked.' });
+    memoryService.digest.mockResolvedValue({ current: null, draft: null, pending: 0 });
+    memoryService.dispose.mockResolvedValue({ batch: 'd-1', kind: 'valid', applied: ['mem-t-001'], skipped: [], guidance: [] });
+    renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}` });
+    const findings = await screen.findByRole('region', { name: 'Findings' });
+    expect(memoryService.triage).toHaveBeenCalledWith('tooling', expect.objectContaining({ run: RUN.runId, view: 'needs' }));
+    expect(await within(findings).findByText('The nonce is never checked.')).toBeInTheDocument();
+    // What else the run kept is one line, not work.
+    expect(within(findings).getByText(/The run also kept 3 notes for later runs to use\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Memories from this run/)).toBeNull();
+    fireEvent.click(within(findings).getByRole('button', { name: 'Valid' }));
+    await waitFor(() => expect(memoryService.dispose).toHaveBeenCalledWith('mem-t-001', expect.objectContaining({ kind: 'valid' })));
+    memoryService.isEnabled.mockResolvedValue(false);
+  });
+
+  it('asks about a finished run in a panel beside the page, and keeps the conversation', async () => {
+    renderWithRouter(
+      <Routes>
+        <Route path="/run/:runId" element={<RunPage />} />
+        <Route path="/run/:runId/discuss" element={<RunDiscussRedirect />} />
+      </Routes>,
+      { route: `/run/${RUN.runId}/discuss` });
+    // An old /discuss link opens the panel.
+    const panel = await screen.findByRole('region', { name: 'Ask about this run' });
+    const box = within(panel).getByRole('textbox', { name: /Ask about the result/ });
+    fireEvent.change(box, { target: { value: 'half a question' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Ask about this run' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about this run' }));
+    expect(within(await screen.findByRole('region', { name: 'Ask about this run' })).getByRole('textbox', { name: /Ask about the result/ }))
+      .toHaveValue('half a question');
+  });
+
+  it('shows a running run\'s log, and offers Ask only once it has finished', async () => {
     fakeStream.ends = false;
     workloadService.getRun.mockResolvedValue({ ...RUN, status: 'running', completedAt: null });
     renderWithRouter(<Routes><Route path="/run/:runId" element={<RunPage />} /></Routes>, { route: `/run/${RUN.runId}?tab=discuss` });
-    expect(await screen.findByRole('tab', { name: 'Summary', selected: true })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Discuss' })).toBeNull();
+    expect(await screen.findByRole('tab', { name: 'Report', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Progress log' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ask about this run' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Ask about this run' })).toBeNull();
     // No sandbox link for a run that wasn't started from an agent page.
     expect(screen.queryByRole('link', { name: 'Open in sandbox' })).toBeNull();
     fakeStream.ends = true;

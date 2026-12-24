@@ -1,4 +1,4 @@
-// The Discuss tab of a finished run's page: ask a model about the run's result.
+// Ask, on a finished run's page: ask a model about the run's result.
 //
 // For anyone who can see the run, on their own allowance. The server reads
 // the result from the run itself and adds it to every question; this sends
@@ -15,6 +15,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import Markdown from '../Markdown';
 import chatService from '../../services/chatService';
 import { discussRun } from '../../services/runService';
 import { discussModels } from '../workloads/discussModels';
@@ -39,7 +40,7 @@ function Turn({ role, text, pending }) {
         whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 14, lineHeight: 1.6, p: 1.5, borderRadius: 1,
         bgcolor: mine ? '#f4f4f5' : '#fff', border: mine ? 'none' : '1px solid #e4e4e7',
       }}>
-        {text || (pending ? '…' : '')}
+        {!mine && text ? <Markdown text={text} sx={{ fontSize: 14 }} /> : (text || (pending ? '…' : ''))}
       </Box>
     </Box>
   );

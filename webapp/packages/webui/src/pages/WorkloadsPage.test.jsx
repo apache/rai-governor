@@ -21,7 +21,10 @@ vi.mock('../services/workloadService', () => ({
   },
 }));
 vi.mock('../services/memoryService', () => ({
-  default: { isEnabled: vi.fn(() => Promise.resolve(true)), runs: vi.fn(), forRun: vi.fn() },
+  default: {
+    isEnabled: vi.fn(() => Promise.resolve(true)), runs: vi.fn(), forRun: vi.fn(), get: vi.fn(() => Promise.resolve({ body: '' })),
+    triage: vi.fn(() => Promise.resolve({ hits: [], total: 0, counts: {}, repos: [] })),
+  },
 }));
 vi.mock('../hooks/useRun', () => ({
   default: () => ({ events: [{ type: 'stdout', message: 'step 1' }], status: 'running', final: null, reconnect: vi.fn() }),
@@ -108,24 +111,27 @@ describe('RunPage', () => {
     });
   });
 
-  it('says what went wrong and links to the memories it wrote', async () => {
+  it('says what went wrong, with the log, and what the run wrote', async () => {
     routes(`/run/${RUN.runId}`);
     expect(await screen.findByText('Failed: consolidation crashed')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'ASVS audit of tooling-llmao @ 9445a24' })).toBeInTheDocument();
-    expect(screen.getByText('(set by a site admin)')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'Review in Memory' })).toHaveAttribute('href', `/memories/tooling?run=${RUN.runId}`);
-    expect(screen.getByRole('link', { name: 'Demote its findings…' })).toHaveAttribute('href', `/memories/tooling?run=${RUN.runId}&select=findings`);
+    // A failed run's log is on the first tab: it is what there is to read.
     expect(screen.getByText('step 1')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'See them in Knowledge' })).toHaveAttribute('href', `/memories/tooling?run=${RUN.runId}`);
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    expect(screen.getByText('(set by a site admin)')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'discard its 2 findings…' })).toHaveAttribute('href', `/memories/tooling?run=${RUN.runId}&select=findings`);
   });
 
-  it('offers no demote to someone who only reads the domain', async () => {
+  it('offers no discard to someone who only reads the domain', async () => {
     memoryService.forRun.mockResolvedValue({
       run: { runId: RUN.runId, visible: true },
       domains: [{ domain: 'tooling', entries: 2, live: 2, canReview: false, by_type: { fact: 2 } }],
     });
     routes(`/run/${RUN.runId}`);
-    expect(await screen.findByRole('link', { name: 'Review in Memory' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Demote its findings…' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Findings' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    expect(screen.queryByRole('link', { name: /discard its/ })).not.toBeInTheDocument();
   });
 
   it('runs again with the same inputs', async () => {
