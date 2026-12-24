@@ -14,6 +14,7 @@ import Layout from './components/Layout';
 import SpaceProvider from './contexts/SpaceContext';
 import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
+import { loginPath } from './utils/returnTo';
 import { loadRoutesConfig } from './config/routesConfig';
 
 const RouteChangeTracker = () => {
@@ -35,6 +36,7 @@ const RouteChangeTracker = () => {
 };
 
 function PrivateRoute({ children }) {
+  const location = useLocation();
   const { user, loading } = useAuth();
   if (loading) {
     return (
@@ -43,7 +45,7 @@ function PrivateRoute({ children }) {
       </Box>
     );
   }
-  return user ? children : <Navigate to="/login" />;
+  return user ? children : <Navigate to={loginPath(location)} replace />;
 }
 
 const buildRouteElement = (route) => {

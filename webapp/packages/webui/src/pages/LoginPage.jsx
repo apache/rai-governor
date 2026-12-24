@@ -21,6 +21,7 @@ import ScienceIcon from '@mui/icons-material/Science';
 import { useAuth } from '../contexts/AuthContextValue';
 import { useConfig } from '../contexts/ConfigContextValue';
 import GovernorIcon from '../components/GovernorIcon';
+import { returnPath } from '../utils/returnTo';
 import { fetchAuthProviders, sessionAuth } from '../services/authService';
 
 // Legacy Firebase social providers shown when appConfig.auth.socialProviders
@@ -96,15 +97,7 @@ const LoginPage = () => {
 
   useEffect(() => {
     if (user) {
-      // respect ?returnTo=<path> so the user lands back where
-      // the session-expired modal was triggered. Be conservative -- only
-      // honor same-origin relative paths to avoid open-redirect.
-      const params = new URLSearchParams(window.location.search);
-      const requested = params.get('returnTo');
-      const safe = requested && requested.startsWith('/') && !requested.startsWith('//')
-        ? requested
-        : '/';
-      navigate(safe);
+      navigate(returnPath(window.location), { replace: true });
     }
   }, [user, navigate]);
 

@@ -1,4 +1,5 @@
 import appConfig from '../config';
+import { returnPath } from '../utils/returnTo';
 import { initializeApp } from 'firebase/app';
 import {
     getAuth,
@@ -110,10 +111,8 @@ const sessionAuth = {
     // Redirect the whole window to the provider flow. The callback
     // sets the session cookie and bounces back to ``return_to``.
     const base = appConfig.api.baseUrl;
-    // Preserve where the user was trying to go pre-login.
-    const returnTo = typeof window !== 'undefined'
-      ? (window.location.pathname + window.location.search)
-      : '/';
+    // Back to the page they asked for, not to the sign-in page.
+    const returnTo = returnPath(window.location);
     const url = `${base}/auth/login/${encodeURIComponent(providerType)}?return_to=${encodeURIComponent(returnTo)}`;
     window.location.href = url;
     // Never resolves — the browser has left the page.
