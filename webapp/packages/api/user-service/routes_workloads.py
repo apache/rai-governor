@@ -4,7 +4,7 @@ Two steps. A site admin publishes a deployed agent to the catalog, saying
 which projects may use it, which inputs committers set and which the admin
 fixes. A project's PMC then adds it to the project's Workloads page, with
 the project's own defaults if it likes; or the site admin adds it to
-projects' pages when publishing or changing it (addTo). Members see and run what their
+projects' pages when publishing or changing it (addTo; "*" is every page). Members see and run what their
 project added; the run, its data-store records and its memory entries are
 the project's (ISSUE-002). Running needs no right to run agent code: the
 code is the admin's, the member sets only the listed inputs. Site admins
@@ -315,6 +315,7 @@ def add_schedule(
     db=Depends(get_db),
 ) -> Dict[str, Any]:
     w, inputs = _schedule_inputs(db, workload_id, body, user)
+    ws.keep_on_page(db, w, body.project)
     return sched.view(sched.create(db, w.id, body, inputs, user["uid"]))
 
 

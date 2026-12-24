@@ -226,25 +226,43 @@ def adopters(db) -> Dict[str, List[str]]:
     """For each workload id, the projects that have it on their page."""
     out: Dict[str, List[str]] = {}
     for d in db.list_all(PROJECT_WORKLOADS_DB):
-        if d.get("workload_id") and d.get("project"):
+        if d.get("workload_id") and d.get("project") and not d.get("removed"):
             out.setdefault(d["workload_id"], []).append(d["project"])
     return {k: sorted(v) for k, v in out.items()}
+
+
+def _implied(w: Workload, project: str) -> Optional[Dict[str, Any]]:
+    """The entry a project has without one being stored: the workload is on
+    every page."""
+    if not (w.every_page and ("*" in w.projects or project in w.projects)):
+        return None
+    return {"project": project, "workload_id": w.id, "added_by": w.published_by,
+            "added_at": w.published_at.isoformat() if w.published_at else None, "defaults": {}}
 
 
 def added(db, project: str) -> List[Dict[str, Any]]:
     """The project's added workloads, in the order they were added."""
     docs = _entries(db, project=project)
+    own = {d["workload_id"] for d in docs}
+    docs = [d for d in docs if not d.get("removed")]
+    docs += [d for w in list_workloads(db) if w.id not in own and (d := _implied(w, project))]
     docs.sort(key=lambda d: d.get("added_at") or "")
     return docs
 
 
 def added_one(db, project: str, workload_id: str) -> Optional[Dict[str, Any]]:
     try:
-        return _strip(db.get(PROJECT_WORKLOADS_DB, _pw_id(project, workload_id)))
+        doc = _strip(db.get(PROJECT_WORKLOADS_DB, _pw_id(project, workload_id)))
     except HTTPException as e:
-        if e.status_code == 404:
-            return None
-        raise
+        if e.status_code != 404:
+            raise
+        try:
+            return _implied(get_workload(db, workload_id), project)
+        except HTTPException as gone:
+            if gone.status_code == 404:
+                return None
+            raise
+    return None if doc.get("removed") else doc
 
 
 def check_defaults(w: Workload, project: str, defaults: Dict[str, Any]) -> Dict[str, str]:
@@ -267,18 +285,35 @@ def add_to_project(db, w: Workload, project: str, uid: str, defaults: Dict[str, 
         raise HTTPException(status_code=409, detail=f"{w.name} is already on {project}'s page")
     doc = {"project": project, "workload_id": w.id, "added_by": uid,
            "added_at": _now().isoformat(), "defaults": check_defaults(w, project, defaults)}
-    db.save(PROJECT_WORKLOADS_DB, _pw_id(project, w.id), dict(doc))
+    db.save(PROJECT_WORKLOADS_DB, _pw_id(project, w.id), {**doc, **_rev(db, project, w.id)})
     return doc
+
+
+def _rev(db, project: str, workload_id: str) -> Dict[str, str]:
+    """What CouchDB wants to write over an entry marked removed."""
+    try:
+        rev = db.get(PROJECT_WORKLOADS_DB, _pw_id(project, workload_id)).get("_rev")
+    except HTTPException as e:
+        if e.status_code == 404:
+            return {}
+        raise
+    return {"_rev": rev} if rev else {}
 
 
 def _page_doc(db, w: Workload, project: str) -> Dict[str, Any]:
     """The project's entry for a workload, to change and save."""
-    try:
-        return dict(db.get(PROJECT_WORKLOADS_DB, _pw_id(project, w.id)))
-    except HTTPException as e:
-        if e.status_code == 404:
-            raise HTTPException(status_code=404, detail=f"{w.name} isn't on {project}'s page")
-        raise
+    doc = added_one(db, project, w.id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"{w.name} isn't on {project}'s page")
+    return {**doc, **_rev(db, project, w.id)}
+
+
+def keep_on_page(db, w: Workload, project: str) -> None:
+    """Store the entry of a workload that is on every page, once the project
+    relies on it: it stays if the site admin ends that."""
+    doc = _page_doc(db, w, project)
+    if "_rev" not in doc:
+        db.save(PROJECT_WORKLOADS_DB, _pw_id(project, w.id), doc)
 
 
 def set_project_defaults(db, w: Workload, project: str, defaults: Dict[str, Any]) -> Dict[str, Any]:
@@ -292,13 +327,20 @@ def remove_from_project(db, project: str, workload_id: str, missing_ok: bool = F
     # Its schedules go with it, however it leaves the page.
     from services import schedule_service
     schedule_service.delete_for(db, project, workload_id)
+    if not missing_ok:   # its PMC takes it off, rather than the workload going
+        if added_one(db, project, workload_id) is None:
+            raise HTTPException(status_code=404, detail="Not on this project's page")
+        if _implied(get_workload(db, workload_id), project):
+            # Remembered, or it would be back at once.
+            db.save(PROJECT_WORKLOADS_DB, _pw_id(project, workload_id), {
+                "project": project, "workload_id": workload_id, "removed": True, "removed_at": _now().isoformat(),
+                **_rev(db, project, workload_id)})
+            return
     try:
         db.delete(PROJECT_WORKLOADS_DB, _pw_id(project, workload_id))
     except HTTPException as e:
         if e.status_code == 404:
-            if missing_ok:
-                return
-            raise HTTPException(status_code=404, detail="Not on this project's page")
+            return
         raise
 
 

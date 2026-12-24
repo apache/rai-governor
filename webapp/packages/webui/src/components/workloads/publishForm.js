@@ -136,7 +136,8 @@ export function bodyFrom(form) {
   if (bad.length) throw new Error(`Repositories: can't read ${bad.map((l) => `"${l}"`).join(', ')}. Write "project: apache/repo, apache/repo".`);
   const names = (text) => (text || '').split(/[,\s]+/).map((p) => p.trim().toLowerCase()).filter(Boolean);
   const projects = form.scope === 'all' ? ['*'] : names(form.projectsText);
-  // Projects whose Workloads pages get it now, as well as offering it.
+  // Projects whose Workloads pages get it now, as well as offering it;
+  // "*" is all it is offered to.
   const addTo = names(form.addText);
   return {
     name: form.name.trim(),

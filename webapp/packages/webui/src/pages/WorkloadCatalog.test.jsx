@@ -231,6 +231,16 @@ describe('WorkloadEditorPage', () => {
     });
   });
 
+  it('puts it on every page with a *, and shows that when changed', async () => {
+    workloadService.catalog.mockResolvedValue({ workloads: [saved({ savedSecrets: [], everyPage: true })] });
+    workloadService.update.mockResolvedValue({});
+    pages('/workload-catalog/m');
+    expect(await screen.findByLabelText(/Add to these projects/)).toHaveValue('*');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(workloadService.update).toHaveBeenCalled());
+    expect(workloadService.update.mock.calls[0][1].addTo).toEqual(['*']);
+  });
+
   it('says that its runs propose actions, without a token', async () => {
     workloadService.catalog.mockResolvedValue({ workloads: [saved({ savedSecrets: [] })] });
     workloadService.update.mockResolvedValue({});

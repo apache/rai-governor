@@ -91,6 +91,9 @@ class WorkloadBody(BaseModel):
     # Its runs propose actions on GitHub (docs/proposals.md), so a project's
     # PMC can save its own tokens to post the approved ones with.
     proposes: bool = False
+    # On the page of every project it is offered to, new ones included, until
+    # that project's PMC takes it off.
+    every_page: bool = Field(False, alias="everyPage")
 
     @model_validator(mode="after")
     def _no_overlap(self) -> "WorkloadBody":
@@ -109,7 +112,8 @@ class WorkloadBody(BaseModel):
 
 class PublishBody(WorkloadBody):
     """WorkloadBody, and the projects whose Workloads pages get it now, so a
-    site admin needn't wait for each PMC. Not stored on the workload."""
+    site admin needn't wait for each PMC. Not stored on the workload, but for
+    "*", which sets everyPage."""
 
     add_to: List[str] = Field(default_factory=list, alias="addTo", max_length=200)
     # Saved secrets to leave as they are; their values are never sent out, so
@@ -118,6 +122,9 @@ class PublishBody(WorkloadBody):
 
     @model_validator(mode="after")
     def _add_to(self) -> "PublishBody":
+        if "*" in self.add_to:
+            self.every_page = True
+            self.add_to = [p for p in self.add_to if p != "*"]
         bad = [p for p in self.add_to if not PROJECT_NAME_RE.match(p)]
         if bad:
             raise ValueError(f"not project names: {sorted(set(bad))}")

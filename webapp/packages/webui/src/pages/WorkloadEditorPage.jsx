@@ -205,7 +205,7 @@ export default function WorkloadEditorPage() {
             projectsText: (w.projects || []).filter((p) => p !== '*').join(', '),
             reposText: repositoriesText(w.repositories),
             rows: rowsFor(Object.keys(dep?.inputSchema || {}), w),
-            addText: '',
+            addText: w.everyPage ? '*' : '',
             proposes: Boolean(w.proposes),
           });
         } else {
@@ -314,8 +314,8 @@ export default function WorkloadEditorPage() {
         )}
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <TextField size="small" label="Add to these projects' Workloads pages now (optional)" value={form.addText}
-            onChange={(e) => set('addText')(e.target.value)} placeholder="tooling" sx={{ flex: '1 1 360px', ...FIELD }}
-            helperText="Saves their PMC adding it: their members can run it straight away. Projects already showing it are left as they are." />
+            onChange={(e) => set('addText')(e.target.value)} placeholder="tooling, or * for all" sx={{ flex: '1 1 360px', ...FIELD }}
+            helperText="Saves their PMC adding it: their members can run it straight away. * is every project it's offered to, new ones too, until a PMC removes it." />
           {form.scope === 'some' && form.projectsText.trim() && (
             <Button size="small" sx={{ textTransform: 'none', mt: 0.5 }} onClick={() => set('addText')(form.projectsText)}>
               All of the above

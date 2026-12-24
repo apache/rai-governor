@@ -90,7 +90,7 @@ export default function WorkloadCatalogPage() {
                   </TableCell>
                   <TableCell sx={{ fontFamily: 'monospace', fontSize: 13 }}>{w.deployment}</TableCell>
                   <TableCell>{(w.projects || []).includes('*') ? 'Every project' : (w.projects || []).join(', ')}</TableCell>
-                  <TableCell sx={{ color: '#52525b' }}>{(w.addedTo || []).length ? w.addedTo.join(', ') : 'None yet'}</TableCell>
+                  <TableCell sx={{ color: '#52525b' }}>{w.everyPage ? 'Every page' : (w.addedTo || []).length ? w.addedTo.join(', ') : 'None yet'}</TableCell>
                   <TableCell sx={{ color: '#52525b' }}>
                     {(w.inputs || []).length} by members · {Object.keys(w.fixedInputs || {}).length + (w.savedSecrets || []).length} fixed
                   </TableCell>

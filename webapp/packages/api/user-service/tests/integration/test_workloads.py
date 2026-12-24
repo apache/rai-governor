@@ -10,13 +10,16 @@ import json
 import time
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app_factory import create_app
 from config import settings
 from dependencies import get_db
+from models.workload import PublishBody
 from routes import get_current_user
 from services import run_registry as rr
+from services import workload_service as ws
 from services.database_service.memory import MemoryDBService
 from services.workload_service import FIXED_PLACEHOLDER
 
@@ -491,6 +494,93 @@ def test_a_site_admin_publishes_and_adds_to_project_pages_in_one_step(env):
     assert c.post("/workloads/admin", json={**ASVS, "addTo": ["tomcat"]}).status_code == 422
     _as(PMC)
     assert c.post("/workloads/admin", json={**ASVS, "addTo": ["whimsy"]}).status_code == 403
+
+
+def test_on_every_projects_page(env):
+    """addTo "*": every project it's offered to has it, with nothing stored
+    for each, until its PMC takes it off."""
+    db, reg, c = env
+    TOM = {"uid": "asf:tom", "workspaces": _ws(("tomcat", "admin"))}
+
+    def page(who, project):
+        _as(who)
+        return [w["id"] for w in c.get("/workloads", params={"project": project}).json()["workloads"]]
+
+    _as(ADMIN)
+    r = c.post("/workloads/admin", json={**ASVS, "projects": ["*"], "addTo": ["*"]})
+    assert r.status_code == 201 and r.json()["everyPage"] is True and r.json()["added"] == [], r.text
+    wid = r.json()["id"]
+    assert db.list_all("project_workloads") == []
+    assert page(ALICE, "whimsy") == page(CAROL, "tomcat") == [wid]
+    run = c.post(f"/workloads/{wid}/run", json={"project": "tomcat", "inputs": {"sourceRepo": "apache/tomcat"}})
+    assert run.status_code == 202 and _wait(reg, run.json()["runId"]).status == "success"
+    _as(PMC)
+    assert c.put(f"/workloads/{wid}/add", json={"project": "whimsy", "defaults": {"level": "L2"}}).status_code == 200
+    assert c.get("/workloads", params={"project": "whimsy"}).json()["workloads"][0]["projectDefaults"] == {"level": "L2"}
+    # One PMC takes it off: gone there only, and it can be put back.
+    _as(TOM)
+    at = {"project": "tomcat"}
+    assert c.delete(f"/workloads/{wid}/add", params=at).status_code == 204
+    assert c.delete(f"/workloads/{wid}/add", params=at).status_code == 404
+    assert page(ALICE, "whimsy") == [wid] and page(TOM, "tomcat") == []
+    assert c.post(f"/workloads/{wid}/run", json=at).status_code == 404
+    _as(ADMIN)
+    assert c.get("/workloads/admin").json()["workloads"][0]["addedTo"] == ["whimsy"]
+    change = {**ASVS, "projects": ["*"], "keepSecrets": ["sourceToken"], "fixedInputs": {}}
+    assert c.put(f"/workloads/admin/{wid}", json={**change, "addTo": ["*"]}).status_code == 200
+    assert page(TOM, "tomcat") == []                     # saving again doesn't undo that
+    _as(TOM)
+    assert [w["id"] for w in c.get("/workloads", params=at).json()["available"]] == [wid]
+    assert c.post(f"/workloads/{wid}/add", json=at).status_code == 201
+    assert page(TOM, "tomcat") == [wid]
+    # Ending it leaves it where a project has its own settings.
+    _as(ADMIN)
+    db.delete("project_workloads", f"tomcat:{wid}")
+    assert page(TOM, "tomcat") == [wid]
+    _as(ADMIN)
+    assert c.put(f"/workloads/admin/{wid}", json={**change, "addTo": []}).json()["everyPage"] is False
+    assert page(TOM, "tomcat") == [] and page(ALICE, "whimsy") == [wid]
+
+
+def test_changes_to_a_page_carry_couchdbs_revision(env, monkeypatch):
+    """CouchDB refuses to write over a document without its latest _rev; the
+    in-memory store doesn't, so this makes it."""
+    db, _, _ = env
+    save = db.save
+
+    def strict(name, doc_id, doc):
+        old = db.dbs.get(name, {}).get(doc_id)
+        if old is not None and doc.get("_rev") != old["_rev"]:
+            raise HTTPException(status_code=409, detail="conflict")
+        return save(name, doc_id, {**doc, "_id": doc_id, "_rev": f"r{time.monotonic_ns()}"})
+    monkeypatch.setattr(db, "save", strict)
+    w = ws.create_workload(db, PublishBody(**{**ASVS, "addTo": ["*"], "proposes": True}), "asf:root")
+    for _ in range(2):
+        ws.set_project_defaults(db, w, "whimsy", {"level": "L2"})
+        ws.set_posting_token(db, w, "whimsy", "apache/whimsy", "t" * 40, "asf:pmc")
+        ws.set_posting_token(db, w, "whimsy", "apache/whimsy", "u" * 40, "asf:pmc")
+        ws.keep_on_page(db, w, "whimsy")
+        ws.remove_from_project(db, "whimsy", w.id)
+        assert ws.added_one(db, "whimsy", w.id) is None and "u" * 40 not in str(db.list_all("project_workloads"))
+        ws.add_to_project(db, w, "whimsy", "asf:pmc", {})
+    ws.delete_workload(db, w.id)
+    assert db.list_all("project_workloads") == []
+
+
+def test_every_page_means_those_it_is_offered_to(env):
+    _, _, c = env
+    _as(ADMIN)
+    wid = c.post("/workloads/admin", json={**ASVS, "projects": ["whimsy"], "addTo": ["*"]}).json()["id"]
+    _as(CAROL)
+    assert c.get("/workloads", params={"project": "tomcat"}).json()["workloads"] == []
+    _as(PMC)
+    r = c.post(f"/workloads/{wid}/schedules", json={"project": "whimsy", "cadence": {"every": "day", "time": "02:00"},
+                                                    "inputs": {"sourceRepo": "apache/whimsy"}})
+    assert r.status_code == 201, r.text
+    _as(ADMIN)     # a project with a schedule keeps the workload, so the schedule keeps running
+    c.put(f"/workloads/admin/{wid}", json={**ASVS, "addTo": []})
+    _as(ALICE)
+    assert [w["id"] for w in c.get("/workloads", params={"project": "whimsy"}).json()["workloads"]] == [wid]
 
 
 # --- secrets a site admin saves ------------------------------------------------
