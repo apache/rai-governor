@@ -28,7 +28,7 @@ import workloadService from '../services/workloadService';
 import memoryService from '../services/memoryService';
 import { RunStatus } from '../components/workloads/runBits';
 import InputField from '../components/workloads/InputField';
-import { AddWorkloadDialog, DefaultsDialog, RemoveDialog } from '../components/workloads/WorkloadDialogs';
+import { AddWorkloadDialog, DefaultsDialog, PostingDialog, RemoveDialog } from '../components/workloads/WorkloadDialogs';
 import Schedules from '../components/workloads/Schedules';
 import { runPath, runTarget, when } from '../components/workloads/runFormat';
 
@@ -77,6 +77,11 @@ function WorkloadModule({ workload, project, runs, written, prefill, canManage, 
             {canManage && (
               <Box sx={{ display: 'flex', gap: 1.5, ml: 'auto' }}>
                 <Link component="button" type="button" variant="body2" onClick={() => setDialog('defaults')} sx={{ color: '#18181b' }}>Project defaults</Link>
+                {workload.postingTokens && (
+                  <Link component="button" type="button" variant="body2" onClick={() => setDialog('posting')} sx={{ color: '#18181b' }}>
+                    {workload.postingTokens.length ? 'Posting to GitHub' : 'Set up posting to GitHub'}
+                  </Link>
+                )}
                 <Link component="button" type="button" variant="body2" onClick={() => setDialog('remove')} sx={{ color: '#b91c1c' }}>Remove</Link>
               </Box>
             )}
@@ -164,6 +169,9 @@ function WorkloadModule({ workload, project, runs, written, prefill, canManage, 
       {dialog === 'defaults' && (
         <DefaultsDialog open project={project} workload={workload} onClose={() => setDialog(null)}
           onSaved={() => { setDialog(null); onChanged(); }} />
+      )}
+      {dialog === 'posting' && (
+        <PostingDialog open project={project} workload={workload} onClose={() => { setDialog(null); onChanged(); }} />
       )}
       {dialog === 'remove' && (
         <RemoveDialog open project={project} workload={workload} onClose={() => setDialog(null)}

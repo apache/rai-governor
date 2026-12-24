@@ -16,6 +16,8 @@ import {
 } from '@mui/material';
 import workloadService from '../../services/workloadService';
 import InputField from './InputField';
+import SecretField from './SecretField';
+import { savedText } from './publishForm';
 
 function DefaultsFields({ inputs, values, setValues }) {
   if (!inputs.length) return null;
@@ -135,6 +137,71 @@ export function DefaultsDialog({ open, project, workload, onClose, onSaved }) {
   );
 }
 
+// The project's own GitHub tokens, one a repository: what Governor posts the
+// PMC's approved proposals with. A saved one can be replaced or removed.
+export function PostingDialog({ open, project, workload, onClose }) {
+  const repos = workload.inputs.find((i) => i.kind === 'repository')?.choices || [];
+  const [saved, setSaved] = useState(workload.postingTokens || []);
+  const [repository, setRepository] = useState(repos[0] || `apache/${project}`);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const send = async (request) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setSaved((await request()).postingTokens);
+      return true;
+    } catch (e) {
+      setError(e.message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    if (await send(() => workloadService.savePostingToken(workload.id, project, repository.trim(), token))) setToken('');
+  };
+  const replaces = saved.some((t) => t.repository.toLowerCase() === repository.trim().toLowerCase());
+
+  return (
+    <Dialog open={open} onClose={() => onClose()} maxWidth="sm" fullWidth aria-labelledby="posting-title">
+      <DialogTitle id="posting-title">{workload.name}: posting to GitHub</DialogTitle>
+      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
+        <Typography variant="body2">
+          What {project}&apos;s PMC approves is posted with these tokens, as the GitHub account each belongs to. Runs are never given them.
+        </Typography>
+        {saved.map((t) => (
+          <Box key={t.repository} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', borderBottom: '1px solid #f4f4f5', pb: 1 }}>
+            <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 600, overflowWrap: 'anywhere' }}>{t.repository}</Typography>
+            <Typography variant="body2" sx={{ color: '#52525b' }}>{savedText(t)}</Typography>
+            <Button size="small" disabled={busy} aria-label={`Remove the token for ${t.repository}`} sx={{ textTransform: 'none', color: '#b91c1c', ml: 'auto' }}
+              onClick={() => send(() => workloadService.removePostingToken(workload.id, project, t.repository))}>Remove</Button>
+          </Box>
+        ))}
+        <Box component="form" onSubmit={save} sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          <TextField size="small" label="Repository" value={repository} onChange={(e) => setRepository(e.target.value)} select={repos.length > 0}>
+            {repos.length > 0 ? repos.map((r) => <MenuItem key={r} value={r}>{r}</MenuItem>) : undefined}
+          </TextField>
+          <SecretField label="GitHub token" value={token} onChange={setToken} />
+          <Typography variant="caption" sx={{ color: '#52525b' }}>
+            Use a fine-grained token for this one repository, with read and write access to issues and pull requests and nothing else. It can&apos;t be shown again once saved.
+          </Typography>
+          <Button type="submit" variant="contained" disabled={busy || !repository.trim() || !token.trim()} sx={{ ...DARK, alignSelf: 'flex-start' }}>
+            {busy ? <CircularProgress size={16} color="inherit" /> : replaces ? 'Replace the saved token' : 'Save token'}
+          </Button>
+        </Box>
+        {error && <Alert severity="error">{error}</Alert>}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => onClose()} sx={{ textTransform: 'none', color: '#52525b' }}>Done</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 export function RemoveDialog({ open, project, workload, onClose, onRemoved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -154,7 +221,7 @@ export function RemoveDialog({ open, project, workload, onClose, onRemoved }) {
       <DialogTitle id="remove-title">Take {workload.name} off {project}'s page?</DialogTitle>
       <DialogContent>
         <Typography variant="body2">
-          Members won't see it or run it, and its schedules are deleted. Its runs, their results and the memory they wrote stay. You can add it back from the catalog.
+          Members won't see it or run it, and its schedules{workload.postingTokens?.length ? ' and GitHub tokens' : ''} are deleted. Its runs, their results and the memory they wrote stay. You can add it back from the catalog.
         </Typography>
         {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
       </DialogContent>

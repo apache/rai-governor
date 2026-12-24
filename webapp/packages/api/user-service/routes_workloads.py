@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from auth.project_access import check_project, is_admin, member_projects
 from dependencies import get_db, get_logger
-from models.workload import PublishBody, RunWorkloadBody, ScheduleBody
+from models.workload import PostingTokenBody, PublishBody, RunWorkloadBody, ScheduleBody
 from routes import get_current_user, start_deployment_run
 from services import schedule_service as sched
 from services import workload_service as ws
@@ -85,6 +85,7 @@ def list_for_project(
     added, with the project's defaults. ``available`` is the rest of the
     catalog published to the project, which the PMC can add."""
     project = _project(user, project)
+    manage = is_admin(user, project)
     published = {w.id: w for w in ws.list_workloads(db) if ws.published_for(w, project)}
     page = []
     for entry in ws.added(db, project):
@@ -95,9 +96,9 @@ def list_for_project(
             defaults = ws.live_defaults(w, project, entry.get("defaults"))
             page.append({**ws.public_view(w, project, defaults),
                          "addedBy": entry.get("added_by"), "addedAt": entry.get("added_at"),
-                         "projectDefaults": defaults})
+                         "projectDefaults": defaults,
+                         **({"postingTokens": ws.posting_tokens_view(entry)} if manage and ws.takes_posting_tokens(w) else {})})
     on_page = {x["id"] for x in page}
-    manage = is_admin(user, project)
     return {
         "project": project,
         "role": "admin" if manage else "member",
@@ -170,7 +171,7 @@ def add_to_page(
     admin), with the project's defaults for its inputs."""
     project = _pmc(user, body.project)
     w = _published(db, workload_id, project)
-    return ws.add_to_project(db, w, project, user["uid"], body.defaults)
+    return ws.entry_view(ws.add_to_project(db, w, project, user["uid"], body.defaults))
 
 
 @router.put("/{workload_id}/add")
@@ -195,6 +196,34 @@ def remove_from_page(
     """Take it off the project's page. Its runs, data and memory stay."""
     project = _pmc(user, project)
     ws.remove_from_project(db, project, workload_id)
+
+
+@router.put("/{workload_id}/posting-token", dependencies=[per_user("proposal_write", get_current_user)])
+def save_posting_token(
+    workload_id: str,
+    body: PostingTokenBody,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    """Save the project's own token to post approved proposals to one of its
+    repositories with. It is never sent back, or given to a run."""
+    project = _pmc(user, body.project)
+    w, _ = _on_page(db, workload_id, project)
+    return {"postingTokens": ws.set_posting_token(
+        db, w, project, body.repository.strip(), body.token.get_secret_value(), user["uid"])}
+
+
+@router.delete("/{workload_id}/posting-token")
+def delete_posting_token(
+    workload_id: str,
+    project: str,
+    repository: str,
+    user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Dict[str, Any]:
+    project = _pmc(user, project)
+    w, _ = _on_page(db, workload_id, project)
+    return {"postingTokens": ws.set_posting_token(db, w, project, repository.strip(), None, user["uid"])}
 
 
 @router.get("/projects")

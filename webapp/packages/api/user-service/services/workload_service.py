@@ -161,6 +161,56 @@ def delete_workload(db, workload_id: str) -> None:
 
 # --- a project's page: the workloads it has added -----------------------------
 
+# The project's own tokens to post approved proposals with, on its entry for
+# the workload: {repository, lower case: {repository, value, by, at}}. Read
+# only by project_posting_token; entry_view leaves them out.
+ENTRY_TOKENS = "posting_tokens"
+PRINTABLE_RE = re.compile(r"\A[\x21-\x7e]{20,1000}\Z")
+
+
+def entry_view(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """A page entry as it may be sent out."""
+    return {k: v for k, v in _strip(doc).items() if k != ENTRY_TOKENS}
+
+
+def posting_tokens_view(entry: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """For which repositories the project saved a token, by whom and when."""
+    return [{k: t.get(k) for k in ("repository", "by", "at")}
+            for _, t in sorted((entry.get(ENTRY_TOKENS) or {}).items())]
+
+
+def takes_posting_tokens(w: Workload) -> bool:
+    return w.proposes or any(is_posting_token(k) for k in w.fixed_inputs)
+
+
+def set_posting_token(db, w: Workload, project: str, repo: str, token: Optional[str], uid: str) -> List[Dict[str, Any]]:
+    """Save, replace or (None) remove the project's token for a repository."""
+    doc = _page_doc(db, w, project)
+    tokens = dict(doc.get(ENTRY_TOKENS) or {})
+    if token is None:
+        # Whatever the rules say now: a token can always be taken back.
+        if tokens.pop(repo.lower(), None) is None:
+            raise HTTPException(status_code=404, detail=f"No token saved for {repo}")
+    else:
+        if not takes_posting_tokens(w):
+            raise HTTPException(status_code=400, detail=f"{w.name} doesn't propose actions on GitHub")
+        if not repo_allowed(w, project, repo):
+            raise HTTPException(status_code=403, detail=f"{repo} is not one of {project}'s repositories")
+        token = token.strip()
+        if not PRINTABLE_RE.match(token):
+            raise HTTPException(status_code=400, detail="That doesn't look like a GitHub token")
+        tokens[repo.lower()] = {"repository": repo, "value": token, "by": uid, "at": _now().isoformat()}
+    doc[ENTRY_TOKENS] = tokens
+    db.save(PROJECT_WORKLOADS_DB, _pw_id(project, w.id), doc)
+    return posting_tokens_view(doc)
+
+
+def project_posting_token(db, w: Workload, project: str, repo: str) -> str:
+    """The token to post to a repository with, or "": the project's own, or
+    else a site admin's (posting_token)."""
+    mine = ((added_one(db, project, w.id) or {}).get(ENTRY_TOKENS) or {}).get(repo.lower()) or {}
+    return mine.get("value") or posting_token(w, repo)
+
 def _pw_id(project: str, workload_id: str) -> str:
     return f"{project}:{workload_id}"
 
@@ -221,17 +271,21 @@ def add_to_project(db, w: Workload, project: str, uid: str, defaults: Dict[str, 
     return doc
 
 
-def set_project_defaults(db, w: Workload, project: str, defaults: Dict[str, Any]) -> Dict[str, Any]:
-    doc_id = _pw_id(project, w.id)
+def _page_doc(db, w: Workload, project: str) -> Dict[str, Any]:
+    """The project's entry for a workload, to change and save."""
     try:
-        doc = db.get(PROJECT_WORKLOADS_DB, doc_id)
+        return dict(db.get(PROJECT_WORKLOADS_DB, _pw_id(project, w.id)))
     except HTTPException as e:
         if e.status_code == 404:
             raise HTTPException(status_code=404, detail=f"{w.name} isn't on {project}'s page")
         raise
+
+
+def set_project_defaults(db, w: Workload, project: str, defaults: Dict[str, Any]) -> Dict[str, Any]:
+    doc = _page_doc(db, w, project)
     doc["defaults"] = check_defaults(w, project, defaults)
-    db.save(PROJECT_WORKLOADS_DB, doc_id, doc)
-    return _strip(doc)
+    db.save(PROJECT_WORKLOADS_DB, _pw_id(project, w.id), doc)
+    return entry_view(doc)
 
 
 def remove_from_project(db, project: str, workload_id: str, missing_ok: bool = False) -> None:

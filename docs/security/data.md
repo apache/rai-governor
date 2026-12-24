@@ -12,7 +12,7 @@ Three levels:
 |---|---|---|---|
 | Saved LLM API keys | CouchDB `users`, `apiKeys` | Secret | Stored in plaintext. Sent back to the browser masked to the last four characters |
 | Workload fixed inputs (tokens a site admin sets) | CouchDB `workloads` | Secret | Those that are secrets (named for a password, token or key, or marked as one when publishing) are never sent back once saved, to site admins either: they can be replaced, not read. Only site admins see the rest. Stored in plaintext, and anyone who can change the agent's code can have it give away what it is handed. A run stores a placeholder in their place and scrubs their values from what it shows |
-| GitHub tokens for posting approved proposals (`postingToken…`) | CouchDB `workloads`, fixed inputs | Secret | One per repository. Set by a site admin, never sent back, and never given to a run ([proposals](../proposals.md)) |
+| GitHub tokens for posting approved proposals (`postingToken…`) | CouchDB `project_workloads`, `posting_tokens`; `workloads`, fixed inputs | Secret | One per repository. Set by the project's PMC, or by a site admin, never sent back, and never given to a run ([proposals](../proposals.md)) |
 | Session ids | `gofannon_sid` cookie | Secret | Stored only as a SHA-256 |
 | Service credentials | Environment (see [Secrets](#secrets)) | Secret | |
 | Agent code, config and env vars | CouchDB `agents`, `deployments` | Restricted | Agent env vars are plaintext and documented as not for secrets |
@@ -44,7 +44,7 @@ Three levels:
 | API → SeaweedFS (S3) | `S3_ENDPOINT_URL`, `http://seaweedfs:8333` on the bridge | `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` | Memory entries and blobs |
 | API → LLM providers | llm.apache.org (llmao), Bedrock, OpenAI, Anthropic, others the user configures | Provider key or token; Anthropic through workload identity (below) | Prompts and responses |
 | API → GitHub | api.github.com | The importing user's token, if given; used once and not stored | Pipeline files |
-| API → GitHub | api.github.com | The workload's posting token for the repository | Proposals someone on the PMC approved, on the project's repositories only (`services/github_writer.py`) |
+| API → GitHub | api.github.com | The project's posting token for the repository, or else the workload's | Proposals someone on the PMC approved, on the project's repositories only (`services/github_writer.py`) |
 | API → identity providers | oauth.apache.org, LDAP (`ldaps://ldap-eu.apache.org`), GitHub, Google, Microsoft | OAuth client config in `auth.yaml` | Sign-in and memberships |
 | API → MCP servers | URL an author gives | Optional bearer token, sent only over https or to localhost | Tool listings and calls |
 | API → any URL (`/specs/fetch`) | URL an author gives | None | An OpenAPI spec |

@@ -54,7 +54,11 @@ Before a write Governor reads the item again.
 
 ## The tokens
 
-A site admin saves them on the workload: Admin, Workload catalog, Change, **Posting to GitHub**. Give each repository its own fine-grained token, limited to that repository, with read and write access to issues and pull requests. A token with no repository is used for any that has none. Like other saved secrets they can be replaced and not read. They are fixed inputs called `postingToken:<owner>/<name>` and `postingToken`, which `workload_service.resolve_inputs` leaves out of every run.
+The site admin who publishes the workload ticks **Its runs propose actions on GitHub**. Each project's PMC then saves its own: Workloads, **Set up posting to GitHub** on the workload. Give each repository its own fine-grained token, limited to that repository, with read and write access to issues and pull requests. What is posted shows as the account the token belongs to.
+
+A token can be replaced or removed, and is never sent back or given to a run. It is kept on the project's entry for the workload (`posting_tokens` in `project_workloads`), used for that project only, and deleted when the workload is taken off the project's page.
+
+A site admin can also save tokens on the workload, for a repository or for any (fixed inputs called `postingToken:<owner>/<name>` and `postingToken`, which `workload_service.resolve_inputs` leaves out of every run). They are used where the project has saved none.
 
 Without a token, proposals still show, and approving one says what is missing.
 
@@ -66,5 +70,6 @@ Without a token, proposals still show, and approving one says what is missing.
 | `POST /proposals/apply` | The PMC and site admins | Posts up to 50, in order. `force` posts although the item changed |
 | `POST /proposals/dismiss`, `/later`, `/restore` | ″ | Skips, sets aside, brings back |
 | `PUT /proposals/{id}` | ″ | Changes a waiting proposal's text |
+| `PUT`, `DELETE /workloads/{id}/posting-token` | ″ | Saves or removes the project's token for one repository |
 
 Code: `services/proposal_service.py`, `services/github_writer.py`, `routes_proposals.py`; recorded from `RunRegistry._record_proposals`.

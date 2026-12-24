@@ -3,8 +3,8 @@
 A run for a project returns ``result["proposals"]``. Each is recorded for the
 project, shown under the run's report and on the project's Findings page, and
 posted to GitHub only when someone on the project's PMC approves it. The run
-never holds a token that can write: Governor posts with the workload's
-``postingToken`` (services.workload_service.posting_token).
+never holds a token that can write: Governor posts with one the project's PMC
+or a site admin saved (services.workload_service.project_posting_token).
 
     {"op": "comment", "repo": "apache/x", "number": 12, "body": "...",
      "key": "apache/x#12:comment", "group": "NEEDS-INFO", "why": "...",
@@ -220,9 +220,9 @@ def record_from_run(db, record, result: Any) -> Dict[str, int]:
     return counts
 
 
-def token_for(db, workload_id: Optional[str], repo: str) -> str:
+def token_for(db, project: str, workload_id: Optional[str], repo: str) -> str:
     try:
-        return ws.posting_token(ws.get_workload(db, workload_id or ""), repo)
+        return ws.project_posting_token(db, ws.get_workload(db, workload_id or ""), project, repo)
     except HTTPException:
         return ""
 
@@ -317,10 +317,10 @@ def apply_one(db, project: str, pid: str, user: dict, force: bool = False) -> Di
             raise HTTPException(status_code=400, detail="This one is text to copy; Governor doesn't post it")
         if not repo_allowed(db, project, doc.get("workload_id"), doc.get("repo") or ""):
             raise HTTPException(status_code=403, detail=f"{doc.get('repo')} is not one of {project}'s repositories")
-        token = token_for(db, doc.get("workload_id"), doc["repo"])
+        token = token_for(db, project, doc.get("workload_id"), doc["repo"])
         if not token:
             raise HTTPException(status_code=409, detail=(
-                f"No token to post to {doc['repo']} with yet: a site admin saves one on the workload"))
+                f"No token to post to {doc['repo']} with yet: {project}'s PMC saves one on its Workloads page, under Posting to GitHub"))
         doc.update(status="applying", applying_since=_now())
         saved = db.save(PROPOSALS_DB, pid, doc)   # a 409 here: another worker has it
         if saved.get("rev"):

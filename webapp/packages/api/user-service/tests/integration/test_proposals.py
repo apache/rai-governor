@@ -7,6 +7,7 @@ import json
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from services import github_writer as gw
 from services import proposal_service as ps
@@ -186,6 +187,70 @@ def test_each_repository_can_have_its_own_token(site):
     assert "No token to post to apache/whimsy-site" in r["error"] and len(site.gh.calls) == n
     assert site.listed()[L3]["status"] == "pending"
 
+
+def test_the_pmc_saves_its_own_token(site):
+    T = "github_pat_" + "p" * 40
+    url, at = f"/workloads/{site.wid}/posting-token", {"project": "whimsy", "repository": "apache/Whimsy"}
+    w = site.db.get(ws.WORKLOADS_DB, site.wid)
+    w["repositories"] = {"whimsy": ["apache/whimsy", "apache/Whimsy"]}
+    site.db.save(ws.WORKLOADS_DB, site.wid, w)
+
+    def page(who):
+        _as(who)
+        return site.c.get("/workloads", params={"project": "whimsy"})
+
+    for who, code in ((ALICE, 403), (CAROL, 403)):       # a committer, another project's
+        _as(who)
+        assert site.c.put(url, json={**at, "token": T}).status_code == code
+        assert site.c.delete(url, params=at).status_code == code
+    _as(PMC)
+    assert site.c.put(url, json={**at, "repository": "apache/tomcat", "token": T}).status_code == 403
+    for bad in ("", "short", "has a space " + T, T + "\nX: y"):
+        r = site.c.put(url, json={**at, "token": bad})
+        assert r.status_code == 400 and "GitHub token" in r.json()["detail"]
+    r = site.c.put(url, json={**at, "token": T})
+    assert r.status_code == 200 and [(x["repository"], x["by"]) for x in r.json()["postingTokens"]] == [("apache/Whimsy", "asf:pmc")]
+    # The PMC sees that it is saved. Nobody sees the token, whatever they call.
+    assert page(PMC).json()["workloads"][0]["postingTokens"][0]["repository"] == "apache/Whimsy"
+    assert "postingTokens" not in page(ALICE).json()["workloads"][0]
+    _as(PMC)
+    out = [r.text, page(PMC).text, page(ALICE).text]
+    _as(PMC)
+    out.append(site.c.put(f"/workloads/{site.wid}/add", json={"project": "whimsy", "defaults": {"level": "L2"}}).text)
+    out.append(site.c.get(f"/workloads/{site.wid}", params={"project": "whimsy"}).text)
+    _as(ADMIN)
+    out.append(site.c.get("/workloads/admin").text)
+    assert T not in "".join(out)
+    # It outlives a change of defaults, and goes before the site admin's.
+    run_id = site.run()
+    assert T not in site.c.get(f"/runs/{run_id}").text
+    assert site.post("apply", [C7])[0]["status"] == "applied"
+    assert {a for *_, a in site.gh.calls} == {f"Bearer {T}"}
+    site.gh.calls.clear()
+    _as(PMC)
+    assert site.c.delete(url, params=at).json() == {"postingTokens": []}
+    assert site.c.delete(url, params=at).status_code == 404
+    site.post("apply", [L7])
+    assert {a for *_, a in site.gh.calls} == {"Bearer write-token"}
+
+
+def test_one_projects_token_is_not_anothers(site):
+    w = ws.get_workload(site.db, site.wid)
+    w = w.model_copy(update={"projects": ["*"], "fixed_inputs": {}, "proposes": True,
+                             "repositories": {"tomcat": ["apache/whimsy"]}})
+    ws.add_to_project(site.db, w, "tomcat", "asf:root", {})
+    ws.set_posting_token(site.db, w, "tomcat", "apache/whimsy", "t" * 40, "asf:root")
+    assert ws.project_posting_token(site.db, w, "tomcat", "apache/WHIMSY") == "t" * 40
+    assert ws.project_posting_token(site.db, w, "whimsy", "apache/whimsy") == ""
+    ws.remove_from_project(site.db, "tomcat", w.id)      # and it goes with the workload
+    assert ws.project_posting_token(site.db, w, "tomcat", "apache/whimsy") == ""
+
+
+def test_a_workload_that_proposes_nothing_takes_no_token(site):
+    w = ws.get_workload(site.db, site.wid).model_copy(update={"fixed_inputs": {}})
+    with pytest.raises(HTTPException) as e:
+        ws.set_posting_token(site.db, w, "whimsy", "apache/whimsy", "t" * 40, "asf:pmc")
+    assert e.value.status_code == 400
 
 
 def test_approving_posts_exactly_that(site):

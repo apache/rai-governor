@@ -65,6 +65,19 @@ const workloadService = {
     return request(`/workloads/${enc(workloadId)}/add?project=${enc(project)}`, { method: 'DELETE' });
   },
 
+  // The project's own token to post approved proposals to a repository
+  // with. The API never sends one back.
+  savePostingToken(workloadId, project, repository, token) {
+    return request(`/workloads/${enc(workloadId)}/posting-token`, {
+      method: 'PUT',
+      body: JSON.stringify({ project, repository, token }),
+    });
+  },
+
+  removePostingToken(workloadId, project, repository) {
+    return request(`/workloads/${enc(workloadId)}/posting-token?project=${enc(project)}&repository=${enc(repository)}`, { method: 'DELETE' });
+  },
+
   // The catalog, for site admins: whole workloads, fixed inputs included.
   catalog() {
     return request('/workloads/admin');

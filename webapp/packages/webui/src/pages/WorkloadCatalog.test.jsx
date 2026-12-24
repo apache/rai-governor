@@ -16,6 +16,7 @@ vi.mock('../services/workloadService', () => ({
     projects: vi.fn(), list: vi.fn(), runs: vi.fn(), run: vi.fn(),
     add: vi.fn(), setDefaults: vi.fn(), remove: vi.fn(),
     catalog: vi.fn(), publish: vi.fn(), update: vi.fn(), unpublish: vi.fn(), deployments: vi.fn(),
+    savePostingToken: vi.fn(), removePostingToken: vi.fn(),
     schedules: vi.fn(() => Promise.resolve({ schedules: [], canManage: false })),
   },
 }));
@@ -212,7 +213,7 @@ describe('WorkloadEditorPage', () => {
     const section = within(await screen.findByRole('region', { name: 'Posting to GitHub' }));
     expect(section.getByText('apache/a')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Inputs' })).queryByText(/postingToken/)).toBeNull();
-    fireEvent.click(section.getByRole('button', { name: 'Add a token' }));
+    fireEvent.click(section.getByRole('button', { name: 'Add a token for a project' }));
     const repo = section.getByLabelText('Repository');
     const token = section.getByLabelText('GitHub token (can\'t be shown again once saved)');
     expect(token).toHaveAttribute('type', 'password');
@@ -228,6 +229,18 @@ describe('WorkloadEditorPage', () => {
       keepSecrets: ['postingToken:apache/a'], secretInputs: ['postingToken:apache/b'],
       fixedInputs: { smtpHost: 'mail.example.org', 'postingToken:apache/b': 'pat_b' },
     });
+  });
+
+  it('says that its runs propose actions, without a token', async () => {
+    workloadService.catalog.mockResolvedValue({ workloads: [saved({ savedSecrets: [] })] });
+    workloadService.update.mockResolvedValue({});
+    pages('/workload-catalog/m');
+    const section = within(await screen.findByRole('region', { name: 'Posting to GitHub' }));
+    expect(section.queryByRole('button', { name: 'Add a token for a project' })).toBeNull();
+    fireEvent.click(section.getByRole('checkbox', { name: /Its runs propose actions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(workloadService.update).toHaveBeenCalled());
+    expect(workloadService.update.mock.calls[0][1]).toMatchObject({ proposes: true, fixedInputs: { smtpHost: 'mail.example.org' } });
   });
 
   it('removes a posting token', async () => {
@@ -342,6 +355,41 @@ describe('Adding a workload to a project', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Take it off' }));
     await waitFor(() => expect(workloadService.remove).toHaveBeenCalledWith('asvs-audit', 'tooling'));
+  });
+
+  it('the PMC saves, replaces and removes its own token to post with', async () => {
+    const llmao = { repository: 'apache/tooling-llmao', by: 'asf:akm', at: '2026-12-24T12:00:00Z' };
+    workloadService.projects.mockResolvedValue({ projects: [{ project: 'tooling', role: 'admin' }], isSiteAdmin: false });
+    workloadService.list.mockResolvedValue({ project: 'tooling', canManage: true, workloads: [{ ...ASVS, postingTokens: [] }], available: [] });
+    workloadService.savePostingToken.mockRejectedValueOnce(new Error('That doesn\'t look like a GitHub token'));
+    workloadService.savePostingToken.mockResolvedValue({ postingTokens: [llmao] });
+    workloadService.removePostingToken.mockResolvedValue({ postingTokens: [] });
+    pages('/projects/tooling/workloads');
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up posting to GitHub' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const token = dialog.getByLabelText('GitHub token');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(dialog.getByRole('button', { name: 'Save token' })).toBeDisabled();
+    fireEvent.change(token, { target: { value: 'pat_a' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save token' }));
+    expect(await dialog.findByText('That doesn\'t look like a GitHub token')).toBeInTheDocument();
+    expect(token).toHaveValue('pat_a');
+    fireEvent.click(dialog.getByRole('button', { name: 'Save token' }));
+    expect(await dialog.findByText('Saved 24 Dec 2026 by akm')).toBeInTheDocument();
+    expect(workloadService.savePostingToken).toHaveBeenLastCalledWith('asvs-audit', 'tooling', 'apache/tooling-llmao', 'pat_a');
+    expect(token).toHaveValue('');                      // not left on the screen
+    expect(dialog.getByRole('button', { name: 'Replace the saved token' })).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove the token for apache/tooling-llmao' }));
+    await waitFor(() => expect(workloadService.removePostingToken).toHaveBeenCalledWith('asvs-audit', 'tooling', 'apache/tooling-llmao'));
+    expect(await dialog.findByRole('button', { name: 'Save token' })).toBeInTheDocument();
+  });
+
+  it('offers no token on a workload that proposes nothing', async () => {
+    workloadService.projects.mockResolvedValue({ projects: [{ project: 'tooling', role: 'admin' }], isSiteAdmin: false });
+    workloadService.list.mockResolvedValue({ project: 'tooling', canManage: true, workloads: [ASVS], available: [] });
+    pages('/projects/tooling/workloads');
+    expect(await screen.findByRole('button', { name: 'Project defaults' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /posting to GitHub/i })).toBeNull();
   });
 
   it('committers see the modules but no Add, Remove or defaults', async () => {

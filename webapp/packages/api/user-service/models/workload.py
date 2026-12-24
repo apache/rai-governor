@@ -14,7 +14,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 INPUT_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 WORKLOAD_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z")
@@ -88,6 +88,9 @@ class WorkloadBody(BaseModel):
     memory_domain_note: Optional[str] = Field(None, alias="memoryNote", max_length=200)
     typical_duration: Optional[str] = Field(None, alias="typicalDuration", max_length=100)
     enabled: bool = True
+    # Its runs propose actions on GitHub (docs/proposals.md), so a project's
+    # PMC can save its own tokens to post the approved ones with.
+    proposes: bool = False
 
     @model_validator(mode="after")
     def _no_overlap(self) -> "WorkloadBody":
@@ -141,6 +144,14 @@ class Workload(WorkloadBody):
     published_by: Optional[str] = Field(None, alias="publishedBy")
     published_at: Optional[datetime] = Field(None, alias="publishedAt")
     updated_at: Optional[datetime] = Field(None, alias="updatedAt")
+
+
+class PostingTokenBody(BaseModel):
+    """A project's own token to post to one of its repositories with."""
+    project: str = Field(..., min_length=1, max_length=64)
+    repository: str = Field(..., min_length=1, max_length=140)
+    # Never in an error message: pydantic would quote the value back.
+    token: SecretStr
 
 
 class RunWorkloadBody(BaseModel):

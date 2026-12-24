@@ -15,8 +15,6 @@ import {
   Checkbox,
   CircularProgress,
   FormControlLabel,
-  IconButton,
-  InputAdornment,
   Link,
   MenuItem,
   Paper,
@@ -27,9 +25,8 @@ import {
   Typography,
 } from '@mui/material';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import workloadService from '../services/workloadService';
+import SecretField from '../components/workloads/SecretField';
 import {
   bodyFrom, humanize, isPostingRow, isSecretName, isSecretRow, newPostingRow, postingName, postingRepo, repositoriesText, rowsFor, savedText,
 } from '../components/workloads/publishForm';
@@ -46,23 +43,6 @@ const KINDS = [
 ];
 const FIELD = { bgcolor: '#fff' };
 const DARK = { bgcolor: '#18181b', textTransform: 'none', '&:hover': { bgcolor: '#27272a' } };
-
-function SecretField({ label, value, onChange }) {
-  const [show, setShow] = useState(false);
-  return (
-    <TextField
-      size="small" fullWidth label={label} value={value} onChange={(e) => onChange(e.target.value)}
-      type={show ? 'text' : 'password'} autoComplete="off" sx={FIELD}
-      slotProps={{ input: { endAdornment: (
-        <InputAdornment position="end">
-          <IconButton size="small" aria-label={show ? 'Hide value' : 'Show value'} onClick={() => setShow(!show)}>
-            {show ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
-          </IconButton>
-        </InputAdornment>
-      ) } }}
-    />
-  );
-}
 
 // A saved secret: that it is saved, and a way to put another in its place.
 // The API never sends the value, so there is nothing here to show.
@@ -147,18 +127,24 @@ function InputRow({ row, onChange }) {
   );
 }
 
-// The tokens Governor posts approved proposals with, one a repository so
-// that each can be a fine-grained one. For agents that propose actions.
-function PostingTokens({ rows, onChange }) {
+// Whether its runs propose actions on GitHub. If so each project's PMC saves
+// its own tokens to post with; a site admin can also save some here.
+function PostingTokens({ rows, onChange, proposes, onProposes }) {
   const mine = rows.filter(isPostingRow);
   const put = (row, next) => onChange(rows.map((x) => (x === row ? next : x)));
   return (
     <Paper variant="outlined" sx={{ p: 3 }} component="section" aria-label="Posting to GitHub">
       <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>Posting to GitHub</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Only for an agent that proposes comments, labels and the like. Governor posts what a project&apos;s PMC approves with these tokens.
-        The agent is never given them. Each needs write access to issues and pull requests on its repository.
+        For an agent that proposes comments, labels and the like. Governor posts what a project&apos;s PMC approves. The agent is never given a token that can write.
       </Typography>
+      <FormControlLabel control={<Checkbox size="small" checked={proposes || mine.length > 0} disabled={mine.length > 0} onChange={(e) => onProposes(e.target.checked)} />}
+        label={<Typography variant="body2">Its runs propose actions on GitHub. Each project&apos;s PMC saves its own token on its Workloads page.</Typography>} />
+      {(proposes || mine.length > 0) && (
+        <Typography variant="body2" color="text.secondary" sx={{ my: 1 }}>
+          You don&apos;t need to add any here. One you do add is used where the project has saved none.
+        </Typography>
+      )}
       {mine.map((row) => (
         <Box key={row.saved ? row.name : row.posting}
           sx={{ py: 1.5, borderTop: '1px solid #f4f4f5', display: 'grid', gridTemplateColumns: { xs: '1fr', md: '280px 1fr auto' }, gap: 1.5, alignItems: 'start' }}>
@@ -173,14 +159,16 @@ function PostingTokens({ rows, onChange }) {
             onClick={() => onChange(rows.filter((x) => x !== row))}>Remove</Button>
         </Box>
       ))}
-      <Button size="small" variant="outlined" onClick={() => onChange([...rows, newPostingRow()])} sx={{ textTransform: 'none', mt: 1 }}>Add a token</Button>
+      {(proposes || mine.length > 0) && (
+        <Button size="small" variant="outlined" onClick={() => onChange([...rows, newPostingRow()])} sx={{ textTransform: 'none', mt: 1 }}>Add a token for a project</Button>
+      )}
     </Paper>
   );
 }
 
 const EMPTY = {
   deployment: '', name: '', description: '', produces: '', typicalDuration: '', memoryNote: '', enabled: true,
-  scope: 'some', projectsText: '', reposText: '', rows: [], addText: '',
+  scope: 'some', projectsText: '', reposText: '', rows: [], addText: '', proposes: false,
 };
 
 export default function WorkloadEditorPage() {
@@ -218,6 +206,7 @@ export default function WorkloadEditorPage() {
             reposText: repositoriesText(w.repositories),
             rows: rowsFor(Object.keys(dep?.inputSchema || {}), w),
             addText: '',
+            proposes: Boolean(w.proposes),
           });
         } else {
           const chosen = params.get('deployment') || '';
@@ -311,7 +300,7 @@ export default function WorkloadEditorPage() {
         </Paper>
       )}
 
-      {form.deployment && <PostingTokens rows={form.rows} onChange={(rows) => set('rows')(rows)} />}
+      {form.deployment && <PostingTokens rows={form.rows} onChange={(rows) => set('rows')(rows)} proposes={form.proposes} onProposes={set('proposes')} />}
 
       <Paper variant="outlined" sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2 }} component="section" aria-label="Who may use it">
         <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>Who may add it</Typography>

@@ -153,5 +153,6 @@ export function bodyFrom(form) {
     memoryNote: (form.memoryNote || '').trim() || null,
     typicalDuration: form.typicalDuration.trim() || null,
     enabled: Boolean(form.enabled),
+    proposes: Boolean(form.proposes) || posting.length > 0,
   };
 }
