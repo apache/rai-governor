@@ -1,6 +1,6 @@
 // Workloads and run pages (B11).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { renderWithRouter } from '../test/testUtils';
 import WorkloadsPage from './WorkloadsPage';
@@ -122,7 +122,8 @@ describe('RunPage', () => {
     // A failed run's log is on the first tab: it is what there is to read.
     expect(screen.getByText('step 1')).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'See them in Knowledge' })).toHaveAttribute('href', `/memories/tooling?run=${RUN.runId}`);
-    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    // Let what the page is still loading settle with the click.
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Details' })); });
     expect(screen.getByText('(set by a site admin)')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'discard its 2 findings…' })).toHaveAttribute('href', `/memories/tooling?run=${RUN.runId}&select=findings`);
   });
@@ -134,7 +135,9 @@ describe('RunPage', () => {
     });
     routes(`/run/${RUN.runId}`);
     expect(await screen.findByRole('region', { name: 'Findings' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    // Let what the page is still loading settle with the click.
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Details' })); });
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Trace' })).toBeInTheDocument());
     expect(screen.queryByRole('link', { name: /discard its/ })).not.toBeInTheDocument();
   });
 
