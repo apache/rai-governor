@@ -1,6 +1,7 @@
 // Small pieces the memory screens share: the trust disc, the meta line, dates.
 import React from 'react';
 import { Box, Chip, Typography } from '@mui/material';
+import Markdown from '../Markdown';
 import { httpUrl, isOverdue, shortDate } from './memoryFormat';
 
 const TIER_FILL = { raw: 0, curated: 50, verified: 100 };
@@ -49,18 +50,10 @@ export function EntryMetaLine({ hit, extra }) {
   );
 }
 
-// An entry body. The pilot has no Markdown renderer, so it shows the text
-// as written; headings and code spans read fine as plain text.
+// An entry body, as Markdown. Agents write it, so it is rendered as
+// elements and never as HTML (components/Markdown).
 export function EntryBody({ body }) {
-  return (
-    <Typography
-      component="div"
-      variant="body2"
-      sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 }}
-    >
-      {body}
-    </Typography>
-  );
+  return <Markdown text={body} />;
 }
 
 // A source is a URL or a note. URLs link out.
