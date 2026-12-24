@@ -1,7 +1,7 @@
 // Whose work is on screen: yours ("me"), a project's, or the shared space.
 //
-// The top bar's space switcher sets it, and the five places in the bar
-// (Workloads, Findings, Knowledge, Runs, Data) open that space's view. A page
+// The top bar's space switcher sets it, and the places in the bar
+// (Workloads, Findings, Knowledge) open that space's view. A page
 // whose URL names a space (a project's workloads, a memory domain, a run)
 // follows it, so the switcher always says what the page shows.
 import { createContext, useContext, useEffect } from 'react';
@@ -96,3 +96,8 @@ export function placeOf(pathname, search) {
 }
 
 export const PLACE_ORDER = ['workloads', 'findings', 'knowledge', 'runs', 'data'];
+
+/** The places the top bar shows for a space. A project's runs and data are
+ * reached from its Workloads page; your own space has nothing else, so the
+ * bar shows them there. */
+export const barPlaces = (space) => (space === ME ? ['runs', 'data'] : ['workloads', 'findings', 'knowledge']);

@@ -101,10 +101,11 @@ describe('Triage', () => {
     memoryService.history.mockResolvedValue({ versions: [], reviews: [] });
   });
 
-  it('is a tab without a run too, over the whole domain, with a repo to pick', async () => {
+  it('is the Findings page without a run, over the whole domain, with a repo to pick', async () => {
+    ALL = [F35, F10, F01, { ...F01, id: 'mem-t-900', origin: 'asvs:finding:apache/other' }];
     page('/memories/tooling?tab=triage');
-    expect(await screen.findByRole('tab', { name: /^Triage/ })).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByRole('tab', { name: 'To decide · 3' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Findings · tooling' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'To decide · 4' })).toBeInTheDocument();
     expect(memoryService.triage).toHaveBeenCalledWith('tooling', expect.objectContaining({ view: 'needs', run: null }));
     // A digest version waiting to be accepted would show without picking a repo.
     await waitFor(() => expect(memoryService.digest).toHaveBeenCalledWith('tooling', REPO));
@@ -360,6 +361,8 @@ describe('Triage', () => {
     expect(screen.queryByRole('tab', { name: /^Later/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^With a suggestion/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^Proposed guidance/ })).not.toBeInTheDocument();
+    // One repo: nothing to pick.
+    expect(screen.queryByRole('combobox', { name: 'Repo' })).not.toBeInTheDocument();
   });
 
   it('holds a decision out from scans: no guidance, and the decision says so', async () => {
@@ -387,7 +390,7 @@ describe('Triage', () => {
       domains: [{ domain: 'tooling', entries: 1, seen: 1 }],
     });
     page(`/memories/tooling?run=${RUN}&tab=triage`);
-    expect(await screen.findByText(/wrote 1 entry here · found 1 earlier one again/)).toBeInTheDocument();
+    expect(await screen.findByText(/wrote 1 entry · found 1 earlier one again/)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('tab', { name: 'Decided · 1' }));
     const list = screen.getByRole('generic', { name: 'Findings' });
     expect(await within(list).findByText('Found again: first recorded by an earlier scan')).toBeInTheDocument();

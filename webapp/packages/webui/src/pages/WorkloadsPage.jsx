@@ -30,7 +30,7 @@ import { RunStatus } from '../components/workloads/runBits';
 import InputField from '../components/workloads/InputField';
 import { AddWorkloadDialog, DefaultsDialog, RemoveDialog } from '../components/workloads/WorkloadDialogs';
 import Schedules from '../components/workloads/Schedules';
-import { memoriesPath, runPath, runTarget, when } from '../components/workloads/runFormat';
+import { runPath, runTarget, when } from '../components/workloads/runFormat';
 
 const SHOWN = 5;
 
@@ -152,12 +152,6 @@ function WorkloadModule({ workload, project, runs, written, prefill, canManage, 
                       <TableCell sx={{ color: '#52525b' }}>{n === undefined ? '—' : `${n} ${n === 1 ? 'entry' : 'entries'}`}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                         <Link component={RouterLink} to={runPath(r.runId)} sx={{ color: '#18181b', fontWeight: 500 }}>Open run</Link>
-                        {n > 0 && (
-                          <>
-                            <Box component="span" aria-hidden sx={{ color: '#d4d4d8', px: 1 }}>|</Box>
-                            <Link component={RouterLink} to={memoriesPath(project, r.runId)} sx={{ color: '#18181b', fontWeight: 500 }}>Memories ({n})</Link>
-                          </>
-                        )}
                       </TableCell>
                     </TableRow>
                   );
@@ -185,7 +179,7 @@ export default function WorkloadsPage() {
   const location = useLocation();
   const [projects, setProjects] = useState(null);
   const [adding, setAdding] = useState(false);
-  const { space } = useSpace();
+  const { space, siteAdmin } = useSpace();
   useFollowSpace(project);
   const [data, setData] = useState(null);
   const [runs, setRuns] = useState([]);
@@ -260,10 +254,16 @@ export default function WorkloadsPage() {
             Workloads{project ? ` · ${project}` : ''}
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Scans and checks your project runs. Runs, their results and their memories belong to the project.
+            Scans and checks your project runs. Runs and what they find belong to the project.
           </Typography>
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1.5, flexWrap: 'wrap' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+          {project && (
+            <Link component={RouterLink} to={`/jobs?project=${encodeURIComponent(project)}`} variant="body2" sx={{ color: '#18181b' }}>All runs</Link>
+          )}
+          {project && (role === 'admin' || siteAdmin) && (
+            <Link component={RouterLink} to={`/data-stores?project=${encodeURIComponent(project)}`} variant="body2" sx={{ color: '#18181b' }}>Data</Link>
+          )}
           {canManage && available.length > 0 && (
             <Button variant="outlined" onClick={() => setAdding(true)}
               sx={{ textTransform: 'none', color: '#18181b', borderColor: '#d4d4d8', bgcolor: '#fff', height: 40 }}>
@@ -297,7 +297,7 @@ export default function WorkloadsPage() {
           ))}
           {role === 'admin' && data.workloads.length > 0 && (
             <Typography variant="caption" sx={{ color: '#71717a' }}>
-              As {project}'s PMC you can add and remove workloads, set the project's defaults and schedules, stop any of these runs, and review the project's memory.
+              As {project}'s PMC you can add and remove workloads, set the project's defaults and schedules, stop any of these runs, and decide on what they find.
             </Typography>
           )}
         </Box>

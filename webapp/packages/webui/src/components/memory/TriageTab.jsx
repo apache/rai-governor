@@ -914,7 +914,7 @@ export default function TriageTab({ domain, run, canReview, onReviewed }) {
   return (
     <Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {(repos.length > 1 || (!run && repos.length > 0)) && (
+      {repos.length > 1 && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.5, flexWrap: 'wrap' }}>
           <TextField
             select size="small" label="Repo" value={repo} sx={{ minWidth: 280, bgcolor: '#fff' }}

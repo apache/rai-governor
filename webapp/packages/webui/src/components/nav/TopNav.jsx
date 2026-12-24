@@ -1,6 +1,7 @@
-// The top bar's middle: the space switcher, the five places everyone has, and
-// the Build (authors) and Admin (site admins) menus. A place the current
-// space has nothing in for this person isn't shown.
+// The top bar's middle: the space switcher, the space's places (Workloads,
+// Findings, Knowledge), and the Build (authors) and Admin (site admins)
+// menus. A place the current space has nothing in for this person isn't
+// shown.
 import React, { useContext, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -11,7 +12,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { AuthContext } from '../../contexts/AuthContextValue';
 import { isAdminPanelEnabled } from '../../config/adminPanel';
 import {
-  ME, SHARED, PLACE_ORDER, isProject, placeOf, placesFor, sharedDomains, spaceLabel, useSpace,
+  ME, SHARED, PLACE_ORDER, barPlaces, isProject, placeOf, placesFor, sharedDomains, spaceLabel, useSpace,
 } from '../../contexts/SpaceContextValue';
 
 const LABELS = { workloads: 'Workloads', findings: 'Findings', knowledge: 'Knowledge', runs: 'Runs', data: 'Data' };
@@ -21,8 +22,8 @@ const BUILD = [
   { label: 'Agents', to: '/agents' },
   { label: 'New agent', to: '/create-agent', state: { fresh: true } },
   { label: 'Deployed APIs', to: '/deployed-apis' },
-  { label: 'Demo apps', to: '/demo-apps' },
-  { label: 'Chat', to: '/chat' },
+  { label: 'My runs', to: '/jobs' },
+  { label: 'My data', to: '/data-stores' },
 ];
 // The admin panel's page exists only in a build that switches it on.
 const adminItems = () => [
@@ -141,14 +142,22 @@ export default function TopNav() {
   const places = placesFor(ctx);
   const here = placeOf(location.pathname, location.search);
   const user = auth?.user;
+  // Findings waiting for a decision in this project.
+  const waiting = isProject(ctx.space) ? (ctx.domains || []).find((d) => d.domain === ctx.space)?.triage || 0 : 0;
   return (
     <Box component="nav" aria-label="Main" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
       <SpaceSwitcher />
       <Box sx={{ display: 'flex', gap: 0.5, ml: 1.5 }}>
-        {PLACE_ORDER.filter((p) => places[p]).map((p) => (
+        {barPlaces(ctx.space).filter((p) => places[p]).map((p) => (
           <Button key={p} onClick={() => navigate(places[p])} aria-current={here === p ? 'page' : undefined}
             sx={barButton(here === p)}>
             {LABELS[p]}
+            {p === 'findings' && waiting > 0 && (
+              <Box component="span" aria-label={`${waiting} to decide`}
+                sx={{ ml: 0.75, px: 0.75, borderRadius: 5, bgcolor: '#3f3f46', fontSize: '0.72rem', lineHeight: 1.6 }}>
+                {waiting}
+              </Box>
+            )}
           </Button>
         ))}
       </Box>

@@ -1,4 +1,6 @@
-// Memory (ISSUE-026): browse, ask and review one domain's entries.
+// Memory (ISSUE-026), as two places in the top bar. Findings
+// (?tab=triage): what a project's scans found, to decide. Knowledge: browse,
+// review and ask one domain's entries.
 //
 // Lives at /memories, not /memory: the API owns /memory and nginx and the
 // vite proxy send everything under it to the API.
@@ -14,10 +16,9 @@ import BrowseTab from '../components/memory/BrowseTab';
 import AskTab from '../components/memory/AskTab';
 import ReviewTab from '../components/memory/ReviewTab';
 import TriageTab from '../components/memory/TriageTab';
-import RunsTab from '../components/memory/RunsTab';
 import { TouchstoneChip } from '../components/Touchstone';
 
-const TABS = ['browse', 'ask', 'review', 'triage', 'runs'];
+const TABS = ['browse', 'review', 'ask', 'triage'];
 // Browse across every domain the caller can read. Read only: ask, review
 // and triage work on one domain.
 const ALL_DOMAINS = '*';
@@ -41,7 +42,7 @@ function RunBand({ runId, domain, onClear }) {
       />
       <Typography variant="body2" sx={{ flex: '1 1 360px', color: '#3f3f46' }}>
         {run?.visible ? `${run.agentName}${run.project ? ` for ${run.project}` : ''} · ${status}` : 'A run you can\'t open'}
-        {here && ` · wrote ${here.entries} ${here.entries === 1 ? 'entry' : 'entries'} here`}
+        {here && ` · wrote ${here.entries} ${here.entries === 1 ? 'entry' : 'entries'}`}
         {here?.seen > 0 && ` · found ${here.seen} earlier ${here.seen === 1 ? 'one' : 'ones'} again`}
       </Typography>
       <TouchstoneChip touchstone={run?.touchstone} />
@@ -52,7 +53,7 @@ function RunBand({ runId, domain, onClear }) {
       )}
       {run?.visible && (
         <Link component={RouterLink} to={`/run/${encodeURIComponent(runId)}`} variant="body2" sx={{ color: '#18181b', fontWeight: 500 }}>
-          Open run on Workloads
+          Open the run
         </Link>
       )}
     </Paper>
@@ -65,7 +66,7 @@ export default function MemoryPage() {
   const [params, setParams] = useSearchParams();
   const run = params.get('run') || null;
   // Triage: scan findings and proposals, a run's or the whole domain's.
-  const tab = TABS.includes(params.get('tab')) ? params.get('tab') : 'browse';
+  const asked = TABS.includes(params.get('tab')) ? params.get('tab') : 'browse';
   const select = params.get('select') || null;
   const [info, setInfo] = useState(null);
   const [error, setError] = useState(null);
@@ -83,6 +84,8 @@ export default function MemoryPage() {
     : space === SHARED ? sharedDomains(domains)[0] : null;
   const domain = routeDomain || spaceDomain?.domain || domains[0]?.domain;
   const all = domain === ALL_DOMAINS && domains.length > 1;
+  // Every domain at once is for browsing only.
+  const tab = all ? 'browse' : asked;
   const current = all ? { domain, kind: 'all', canReview: false } : domains.find((d) => d.domain === domain);
   // A project's domain is its space; the rest are the shared space, where a
   // person may read several and picks one here.
@@ -114,7 +117,8 @@ export default function MemoryPage() {
             {tab === 'triage' ? 'Findings' : 'Knowledge'}{current && !all && inSpace !== SHARED ? ` · ${domain}` : ''}
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            What agents and people have recorded, with where it came from and how far it has been checked.
+            {tab === 'triage' ? 'What scans found, for a person to decide. Later scans are told what was decided.'
+              : 'What agents and people have recorded, with where it came from and how far it has been checked.'}
           </Typography>
         </Box>
         {picker && (
@@ -149,33 +153,23 @@ export default function MemoryPage() {
 
       {current && (
         <>
-          <Tabs value={all && tab !== 'runs' ? 'browse' : tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: '1px solid #e4e4e7' }}>
-            <Tab value="browse" label="Browse" />
-            {!all && <Tab value="ask" label="Ask" />}
-            {!all && (
-            <Tab
-              value="review"
-              label={(
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  Review
-                  <Chip label={current.review} size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                </Box>
+          {tab !== 'triage' && (
+            <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: '1px solid #e4e4e7' }}>
+              <Tab value="browse" label="Browse" />
+              {!all && (
+                <Tab
+                  value="review"
+                  label={(
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      Review
+                      <Chip label={current.review} size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
+                    </Box>
+                  )}
+                />
               )}
-            />
-            )}
-            {!all && (
-            <Tab
-              value="triage"
-              label={(
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  Triage
-                  <Chip label={current.triage ?? 0} size="small" sx={{ height: 20, fontSize: '0.7rem' }} />
-                </Box>
-              )}
-            />
-            )}
-            <Tab value="runs" label="Runs" />
-          </Tabs>
+              {!all && <Tab value="ask" label="Ask" />}
+            </Tabs>
+          )}
           {run && (tab === 'browse' || tab === 'triage') && (
             <RunBand runId={run} domain={domain} onClear={() => {
               const p = new URLSearchParams(params);
@@ -184,7 +178,7 @@ export default function MemoryPage() {
               setParams(p);
             }} />
           )}
-          {(tab === 'browse' || (all && tab !== 'runs')) && (
+          {tab === 'browse' && (
             <BrowseTab
               key={`${domain}:${run || ''}`} domain={domain} run={run} select={select}
               canReview={current.canReview ?? info.you?.canReview} onReviewed={loadDomains}
@@ -196,7 +190,6 @@ export default function MemoryPage() {
               canReview={current.canReview ?? info.you?.canReview} onReviewed={loadDomains}
             />
           )}
-          {tab === 'runs' && <RunsTab />}
           {tab === 'ask' && !all && <AskTab key={domain} domain={domain} />}
           {tab === 'review' && !all && (
             <ReviewTab

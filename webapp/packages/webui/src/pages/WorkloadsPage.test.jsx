@@ -76,7 +76,10 @@ describe('WorkloadsPage', () => {
     expect(screen.getByText('Set by a site admin: outputRepo, sourceToken.')).toBeInTheDocument();
     expect(screen.getByText('tooling-llmao @ 9445a24')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open run' })).toHaveAttribute('href', `/run/${RUN.runId}`);
-    expect(await screen.findByRole('link', { name: 'Memories (5)' })).toHaveAttribute('href', `/memories/tooling?run=${RUN.runId}`);
+    // The run's page shows what it wrote; the project's runs and data are linked from here.
+    expect(screen.queryByRole('link', { name: /^Memories/ })).toBeNull();
+    expect(await screen.findByRole('link', { name: 'All runs' })).toHaveAttribute('href', '/jobs?project=tooling');
+    expect(screen.getByRole('link', { name: 'Data' })).toHaveAttribute('href', '/data-stores?project=tooling');
     expect(memoryService.runs).toHaveBeenCalledWith('tooling', 200);
   });
 

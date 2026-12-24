@@ -251,7 +251,6 @@ export default function RunPage() {
       )}
 
       <Paper variant="outlined" sx={{ p: 3 }}>
-        <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#71717a' }}>run {runId}</Typography>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 2 }}>
           <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
             {name}{runTarget(run.inputDict) ? ` of ${runTarget(run.inputDict)}` : ''}
@@ -313,6 +312,7 @@ export default function RunPage() {
 
       {tab === 'details' && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+          <Typography variant="caption" sx={{ fontFamily: 'monospace', color: '#71717a' }}>run {runId}</Typography>
           {inputs.length > 0 && (
             <Paper variant="outlined" sx={{ p: 3 }} component="section" aria-label="Inputs">
               <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600, mb: 1 }}>Inputs</Typography>

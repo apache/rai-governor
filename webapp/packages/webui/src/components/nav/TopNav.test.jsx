@@ -1,5 +1,5 @@
-// The top bar: one space switcher, the five places a space has for this
-// person, and the Build and Admin menus by role.
+// The top bar: one space switcher, the places a space has for this person,
+// and the Build and Admin menus by role.
 import { describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -39,18 +39,24 @@ const places = () => within(screen.getByRole('navigation', { name: 'Main' }))
   .filter((t) => ['Workloads', 'Findings', 'Knowledge', 'Runs', 'Data'].includes(t));
 
 describe('TopNav', () => {
-  it("shows a PMC all five places in their project's space", () => {
+  it("shows a PMC three places in their project's space: runs and data are on Workloads", () => {
     bar();
-    expect(places()).toEqual(['Workloads', 'Findings', 'Knowledge', 'Runs', 'Data']);
+    expect(places()).toEqual(['Workloads', 'Findings', 'Knowledge']);
     fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/memories/tooling?tab=triage');
-    fireEvent.click(screen.getByRole('button', { name: 'Data' }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/data-stores?project=tooling');
+    fireEvent.click(screen.getByRole('button', { name: 'Knowledge' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/memories/tooling');
   });
 
-  it("shows a committer the project's workloads and their runs, and no menus", () => {
+  it('counts the findings waiting for a decision', () => {
+    bar({ domains: [{ domain: 'tooling', kind: 'project', triage: 9 }] });
+    const findings = screen.getByRole('button', { name: /^Findings/ });
+    expect(within(findings).getByLabelText('9 to decide')).toHaveTextContent('9');
+  });
+
+  it("shows a committer the project's workloads, and no menus", () => {
     bar({ space: 'whimsy' });
-    expect(places()).toEqual(['Workloads', 'Runs']);
+    expect(places()).toEqual(['Workloads']);
     expect(screen.queryByRole('button', { name: 'Build' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
   });
@@ -67,12 +73,13 @@ describe('TopNav', () => {
 
   it('hides findings and knowledge where memory is off', () => {
     bar({ memoryOn: false });
-    expect(places()).toEqual(['Workloads', 'Runs', 'Data']);
+    expect(places()).toEqual(['Workloads']);
   });
 
   it('marks the place the page is on', () => {
-    bar({ route: '/jobs?project=tooling' });
-    expect(screen.getByRole('button', { name: 'Runs' })).toHaveAttribute('aria-current', 'page');
+    bar({ route: '/memories/tooling?tab=triage' });
+    expect(screen.getByRole('button', { name: 'Findings' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Knowledge' })).not.toHaveAttribute('aria-current');
   });
 
   it('switches space and stays on the same place', () => {
@@ -111,7 +118,11 @@ describe('TopNav', () => {
   it('gives authors Build and site admins Admin, and lets a site admin open any project', () => {
     const follow = bar({ user: { canAuthor: true, isSiteAdmin: true }, route: '/projects/tooling/workloads' });
     fireEvent.click(screen.getByRole('button', { name: 'Build' }));
-    expect(screen.getByRole('menuitem', { name: 'Chat' })).toBeInTheDocument();
+    // Chat and Demo apps are no longer offered.
+    expect(screen.queryByRole('menuitem', { name: 'Chat' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Demo apps' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'My runs' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'My data' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Agents' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/agents');
     fireEvent.click(screen.getByRole('button', { name: 'Admin' }));
