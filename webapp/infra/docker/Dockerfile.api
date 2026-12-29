@@ -12,6 +12,26 @@ ENV PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
+# For the Magpie pipeline (ISSUE-027), which runs Apache Magpie's own programs
+# when a skill calls for them. They need Python 3.14 (the API itself stays on
+# 3.12), the one package they import, and gh for their GitHub reads. All of it
+# lives in /opt/magpie, off PATH: nothing uses it except the magpie_skill
+# agent, which is pointed at it by its env file (MAGPIE_PYTHON, MAGPIE_GH,
+# MAGPIE_PYDEPS). Leave this block out and the agent still runs; skills that
+# use the programs then run in part and say so.
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
+RUN export UV_PYTHON_INSTALL_DIR=/opt/magpie/python \
+    && uv python install 3.14 \
+    && ln -s "$(uv python find --managed-python 3.14)" /opt/magpie/python3.14 \
+    && uv pip install --python /opt/magpie/python3.14 --target /opt/magpie/deps "packaging>=26" \
+    && mkdir -p -m 755 /etc/apt/keyrings /opt/magpie/bin \
+    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+       > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update && apt-get install -y --no-install-recommends gh \
+    && mv /usr/bin/gh /opt/magpie/bin/gh \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Install from the lock, not from requirements.txt. requirements.txt states
