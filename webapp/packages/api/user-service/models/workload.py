@@ -34,6 +34,11 @@ class WorkloadInput(BaseModel):
     kind: Literal["repository", "text", "choice"] = "text"
     default: Optional[str] = None
     choices: List[str] = Field(default_factory=list)
+    # A choice input can instead list a folder of a public GitHub repository,
+    # "owner/repo/folder@branch", minus the names matching choices_exclude
+    # (services/github_choices.py). ``choices`` is then the fallback.
+    choices_from: Optional[str] = Field(None, alias="choicesFrom", max_length=400)
+    choices_exclude: List[str] = Field(default_factory=list, alias="choicesExclude", max_length=200)
     required: bool = True
     help: Optional[str] = None
     # For text inputs: what a value must match, whole (Python re). Without
@@ -60,6 +65,13 @@ class WorkloadInput(BaseModel):
 
     @model_validator(mode="after")
     def _choices(self) -> "WorkloadInput":
+        if self.choices_from is not None:
+            from services.github_choices import check_spec
+            if self.kind != "choice":
+                raise ValueError("only a choice input can list a folder")
+            self.choices_from = check_spec(self.choices_from)
+            # The default is checked against the live list when it is used.
+            return self
         if self.kind == "choice" and not self.choices:
             raise ValueError(f"choice input {self.name!r} needs choices")
         if self.kind == "choice" and self.default is not None and self.default not in self.choices:

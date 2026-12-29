@@ -269,7 +269,9 @@ async def run_workload(
     keeps the caller's inputs and only the names of the fixed ones."""
     project = _project(user, body.project)
     w, entry = await asyncio.to_thread(_on_page, db, workload_id, project)
-    run_inputs, stored = ws.resolve_inputs(w, project, body.inputs, entry.get("defaults"))
+    # Off the event loop: a choice may be checked against a list on GitHub.
+    run_inputs, stored = await asyncio.to_thread(
+        ws.resolve_inputs, w, project, body.inputs, entry.get("defaults"))
     out = await start_deployment_run(
         w.deployment, run_inputs, user, db, logger,
         project=project, workload_id=w.id, stored_inputs=stored,

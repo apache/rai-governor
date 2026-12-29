@@ -37,7 +37,7 @@ export const newPostingRow = () => ({ ...guessRow(postingName('')), role: 'fixed
 // pick from the project's; the rest the admin decides.
 export function guessRow(name) {
   const base = {
-    name, label: humanize(name), kind: 'text', default: '', choicesText: '', pattern: '', help: '',
+    name, label: humanize(name), kind: 'text', default: '', choicesText: '', choicesFrom: '', excludeText: '', pattern: '', help: '',
     required: false, value: '',
   };
   if (isSecretName(name) || /^output/i.test(name)) return { ...base, role: 'fixed' };
@@ -56,7 +56,8 @@ export function rowsFor(schemaKeys, workload) {
   for (const i of workload?.inputs || []) {
     rows.push({
       name: i.name, role: 'member', label: i.label, kind: i.kind || 'text', default: i.default ?? '',
-      choicesText: (i.choices || []).join(', '), pattern: i.pattern ?? '', help: i.help ?? '',
+      choicesText: (i.choices || []).join(', '), choicesFrom: i.choicesFrom ?? '',
+      excludeText: (i.choicesExclude || []).join(', '), pattern: i.pattern ?? '', help: i.help ?? '',
       required: i.required !== false, value: '',
     });
     seen.add(i.name);
@@ -108,7 +109,12 @@ export function bodyFrom(form) {
     const i = { name: r.name, label: r.label || humanize(r.name), kind: r.kind, required: Boolean(r.required) };
     if (r.default) i.default = r.default;
     if (r.help) i.help = r.help;
-    if (r.kind === 'choice') i.choices = r.choicesText.split(',').map((c) => c.trim()).filter(Boolean);
+    const list = (text) => (text || '').split(',').map((c) => c.trim()).filter(Boolean);
+    if (r.kind === 'choice') i.choices = list(r.choicesText);
+    if (r.kind === 'choice' && (r.choicesFrom || '').trim()) {
+      i.choicesFrom = r.choicesFrom.trim();
+      i.choicesExclude = list(r.excludeText);
+    }
     if (r.kind === 'text' && r.pattern) i.pattern = r.pattern;
     return i;
   });

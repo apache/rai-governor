@@ -9,7 +9,7 @@ Pydantic models on the routes refuse a body that breaks these with 422. Checks i
 | Project name | `^[a-z0-9][a-z0-9-]{0,63}$`, **and** the caller is a member (or a site admin) | `auth/project_access.check_project` |
 | Workload id | `^[a-z0-9][a-z0-9-]{0,63}$` | `models/workload.py` |
 | Workload input name | `^[A-Za-z_][A-Za-z0-9_]{0,63}$` | `models/workload.py` |
-| Workload input value | At most 500 characters, no control characters, then by kind: a choice must be one of its choices; a repository must be on the project's list, or else be `apache/<project>` or `apache/<project>-…`; other text must match the admin's pattern, or else be letters, digits and `. _ / + @ : = -` without `..`, `//` or a trailing `/` | `services/workload_service.check_value` |
+| Workload input value | At most 500 characters, no control characters, then by kind: a choice must be one of its choices, which may be listed live from a public GitHub folder (`services/github_choices.py`: no token, 5-second timeout, kept 10 minutes); a repository must be on the project's list, or else be `apache/<project>` or `apache/<project>-…`; other text must match the admin's pattern, or else be letters, digits and `. _ / + @ : = -` without `..`, `//` or a trailing `/` | `services/workload_service.check_value` |
 | Pipeline name (`pipeline.yaml`) | `^[a-z0-9][a-z0-9_-]{0,62}$` | `services/pipeline_io.py` |
 | Agent name in a pipeline | `^[A-Za-z0-9][A-Za-z0-9 _.-]{0,120}$` (no `@`) | ″ |
 | Import label | Empty (the stable copy), or `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$` | ″ |

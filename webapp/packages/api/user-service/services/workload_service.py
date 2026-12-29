@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import HTTPException
 
 from models.workload import SecretSaved, Workload, WorkloadBody
+from services.github_choices import choices_for
 
 WORKLOADS_DB = "workloads"
 # Which published workloads each project has added to its page, with the
@@ -410,6 +411,13 @@ def public_view(w: Workload, project: str, project_defaults: Optional[Dict[str, 
     inputs = []
     for i in w.inputs:
         d = i.model_dump()
+        if i.kind == "choice":
+            d["choices"] = choices_for(i)
+            if d.get("default") not in d["choices"]:
+                d["default"] = None   # a listed folder no longer has it
+        # Where the list comes from is the admin's business.
+        d.pop("choices_from", None)
+        d.pop("choices_exclude", None)
         d["workloadDefault"] = d.get("default")
         if project_defaults and project_defaults.get(i.name):
             d["default"] = project_defaults[i.name]
@@ -486,8 +494,10 @@ def check_value(w: Workload, i, project: str, v: Any) -> str:
     if CONTROL_RE.search(v):
         raise HTTPException(status_code=400, detail=f"{i.label} has a control character")
     if i.kind == "choice":
-        if v not in i.choices:
-            raise HTTPException(status_code=400, detail=f"{i.label} must be one of {', '.join(i.choices)}")
+        offered = choices_for(i)
+        if v not in offered:
+            some = ", ".join(offered[:20]) + (", …" if len(offered) > 20 else "")
+            raise HTTPException(status_code=400, detail=f"{i.label} must be one of {some}")
     elif i.kind == "repository":
         # An admin's list is the whole rule; without one, the naming rule.
         if not repo_allowed(w, project, v):

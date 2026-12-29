@@ -86,6 +86,14 @@ describe('the publish form helpers', () => {
     expect(parseRepositories('whimsy: apache/whimsy apache/whimsy-private')).toEqual({ whimsy: ['apache/whimsy', 'apache/whimsy-private'] });
   });
 
+  it('keeps a dropdown listed from a GitHub folder when a workload is edited', () => {
+    const skill = { name: 'skill', label: 'Skill', kind: 'choice', required: true, choices: ['typed'],
+      choicesFrom: 'apache/magpie/skills@main', choicesExclude: ['setup*', 'security-*'] };
+    const form = { deployment: 'd', name: 'n', description: '', produces: '', typicalDuration: '', enabled: true,
+      scope: 'all', projectsText: '', reposText: '', rows: rowsFor(['skill'], { inputs: [skill] }) };
+    expect(bodyFrom(form).inputs).toEqual([skill]);
+  });
+
   it('refuses repository lines it cannot read, rather than dropping them', () => {
     expect(badRepositoryLines('tooling: apache/tooling\nnot a line\nwhimsy:\n')).toEqual(['not a line', 'whimsy:']);
     const form = { deployment: 'd', name: 'n', description: '', produces: '', typicalDuration: '', enabled: true,

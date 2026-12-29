@@ -90,7 +90,16 @@ function InputRow({ row, onChange }) {
             </TextField>
             {row.kind === 'choice' && (
               <TextField size="small" label="Choices, comma-separated" value={row.choicesText}
-                onChange={(e) => set('choicesText')(e.target.value)} sx={{ gridColumn: '1 / -1', ...FIELD }} />
+                onChange={(e) => set('choicesText')(e.target.value)} sx={{ gridColumn: '1 / -1', ...FIELD }}
+                helperText={row.choicesFrom ? 'Used only if the GitHub folder has never been readable' : undefined} />
+            )}
+            {row.kind === 'choice' && (
+              <TextField size="small" label="Or list a public GitHub folder" value={row.choicesFrom} placeholder="owner/repo/folder@branch"
+                onChange={(e) => set('choicesFrom')(e.target.value)} sx={FIELD} helperText="Follows the folder as it changes" />
+            )}
+            {row.kind === 'choice' && (
+              <TextField size="small" label="Leave out names matching" value={row.excludeText} placeholder="setup-*, security-*"
+                onChange={(e) => set('excludeText')(e.target.value)} sx={FIELD} helperText="Comma-separated; * matches anything" />
             )}
             <TextField size="small" label="Default" value={row.default} onChange={(e) => set('default')(e.target.value)}
               helperText={row.kind === 'repository' ? 'Blank: the first listed for the project' : ' '} sx={FIELD} />

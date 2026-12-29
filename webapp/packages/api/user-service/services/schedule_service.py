@@ -301,7 +301,9 @@ async def fire_if_due(db, s: Dict[str, Any], now: datetime, start: Starter, logg
         # Switched off in the catalog is a pause: try again next time.
         return await done("skipped", "the workload is switched off or not offered to this project")
     try:
-        run_inputs, stored = ws.resolve_inputs(w, project, s.get("inputs") or {}, entry.get("defaults"))
+        # Off the event loop: a choice may be checked against a list on GitHub.
+        run_inputs, stored = await asyncio.to_thread(
+            ws.resolve_inputs, w, project, s.get("inputs") or {}, entry.get("defaults"))
     except HTTPException as e:
         return await done("failed", f"its inputs no longer fit the workload: {e.detail}")
     try:
