@@ -789,7 +789,14 @@ def get_available_providers(user_id: Optional[str] = None, user_basic_info: Opti
             is_available = bool(os.getenv("ANTHROPIC_FEDERATION_RULE_ID"))
 
         if is_available:
-            available_providers[provider] = config
+            # Settings only the server uses stay out of the response.
+            public_config = {k: v for k, v in config.items() if k not in ("api_key_env_var", "auth_mechanism")}
+            if "models" in public_config:
+                public_config["models"] = {
+                    m: {k: v for k, v in model_cfg.items() if k not in ("served_window", "token_margin")}
+                    for m, model_cfg in public_config["models"].items()
+                }
+            available_providers[provider] = public_config
 
     try:
         all_deployments = db_service.list_all("deployments")

@@ -287,6 +287,23 @@ class TestGetAvailableProviders:
         assert "openai" in providers
         assert "ollama" in providers  # Ollama doesn't require API key
 
+    @patch.dict("os.environ", {"TESTPROV_KEY": "x"}, clear=True)
+    def test_get_available_providers_leaves_out_server_settings(self, monkeypatch):
+        """Server-only settings are not returned, and the config keeps them."""
+        mock_db = Mock()
+        mock_db.list_all.return_value = []
+        monkeypatch.setattr(dependencies_module, "get_database_service", lambda _: mock_db)
+        config = {"testprov": {"api_key_env_var": "TESTPROV_KEY", "auth_mechanism": "key",
+                               "models": {"m": {"description": "d", "context_window": 10,
+                                                "served_window": 8, "token_margin": 1}}}}
+        monkeypatch.setattr(dependencies_module, "APP_PROVIDER_CONFIG", config)
+
+        providers = get_available_providers()
+
+        assert providers["testprov"] == {"models": {"m": {"description": "d", "context_window": 10}}}
+        assert config["testprov"]["api_key_env_var"] == "TESTPROV_KEY"
+        assert config["testprov"]["models"]["m"]["served_window"] == 8
+
     @patch.dict("os.environ", {}, clear=True)
     def test_get_available_providers_no_keys_set(self, monkeypatch):
         """Test providers when no keys are set."""
